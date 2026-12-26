@@ -1,0 +1,309 @@
+mod clipboard;
+mod input_macos;
+mod input_windows;
+mod network;
+mod protocol;
+mod security;
+
+use display_info::DisplayInfo;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::mpsc;
+
+use crate::clipboard::ClipboardBridge;
+use crate::protocol::{DeviceRole, KvmConfig, KvmRuntimeStatus, OsType, SystemInfo, WireMessage};
+use crate::security::DeviceIdentity;
+
+struct AppRuntime {
+    running: Arc<AtomicBool>,
+    active_remote: Arc<AtomicBool>,
+    identity: Arc<DeviceIdentity>,
+    status: Arc<Mutex<KvmRuntimeStatus>>,
+}
+
+impl AppRuntime {
+    fn new(identity: Arc<DeviceIdentity>) -> Self {
+        Self {
+            running: Arc::new(AtomicBool::new(false)),
+            active_remote: Arc::new(AtomicBool::new(false)),
+            identity,
+            status: Arc::new(Mutex::new(KvmRuntimeStatus {
+                running: false,
+                connected: false,
+                encrypted: false,
+                cipher_suite: "X25519 + Ed25519 + ChaCha20-Poly1305".to_string(),
+                active_target: "local".to_string(),
+                peer_count: 0,
+                latency_us: None,
+                latency_ms: None,
+                endpoint: String::new(),
+                peer_fingerprint: None,
+                last_event: "آماده اتصال مستقیم و آفلاین".to_string(),
+            })),
+        }
+    }
+}
+
+fn current_os() -> OsType {
+    if cfg!(target_os = "macos") {
+        OsType::Mac
+    } else {
+        OsType::Windows
+    }
+}
+
+fn primary_screen_size() -> (u32, u32) {
+    if let Ok(displays) = DisplayInfo::all() {
+        if let Some(primary) = displays
+            .into_iter()
+            .find(|d| d.is_primary)
+            .or_else(|| DisplayInfo::all().ok()?.into_iter().next())
+        {
+            return (primary.width.max(800), primary.height.max(600));
+        }
+    }
+    (1920, 1080)
+}
+
+#[tauri::command]
+fn get_system_info(state: State<'_, AppRuntime>) -> SystemInfo {
+    let (w, h) = primary_screen_size();
+    let device_name = std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .unwrap_or_else(|_| match current_os() {
+            OsType::Mac => "Mac".to_string(),
+            OsType::Windows => "Windows PC".to_string(),
+        });
+
+    SystemInfo {
+        os: current_os(),
+        device_name,
+        local_ip: network::detect_local_wifi_ip(),
+        screen_width: w,
+        screen_height: h,
+        accessibility_granted: input_macos::is_accessibility_granted(),
+        local_fingerprint: state.identity.fingerprint.clone(),
+        trusted_peer_fingerprint: state.identity.trusted_fingerprint(),
+    }
+}
+
+#[tauri::command]
+fn reset_trusted_peer(state: State<'_, AppRuntime>) -> Option<String> {
+    state.identity.clear_trusted_peer();
+    state.identity.trusted_fingerprint()
+}
+
+#[tauri::command]
+fn open_accessibility_settings() {
+    input_macos::open_accessibility_settings();
+}
+
+#[tauri::command]
+fn get_kvm_status(state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
+    state.status.lock().unwrap().clone()
+}
+
+#[tauri::command]
+fn stop_kvm(app: AppHandle, state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
+    state.running.store(false, Ordering::SeqCst);
+    state.active_remote.store(false, Ordering::SeqCst);
+    let mut st = state.status.lock().unwrap();
+    st.running = false;
+    st.connected = false;
+    st.encrypted = false;
+    st.peer_count = 0;
+    st.active_target = "local".to_string();
+    st.latency_us = None;
+    st.latency_ms = None;
+    st.peer_fingerprint = None;
+    st.last_event = "متوقف شد — کلیدهای نشست از حافظه پاک شدند".to_string();
+    let snapshot = st.clone();
+    let _ = app.emit("kvm://status", &snapshot);
+    snapshot
+}
+
+#[tauri::command]
+fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) -> KvmRuntimeStatus {
+    state.running.store(false, Ordering::SeqCst);
+    state.running.store(true, Ordering::SeqCst);
+    state.active_remote.store(false, Ordering::SeqCst);
+
+    let running = Arc::clone(&state.running);
+    let active_remote = Arc::clone(&state.active_remote);
+    let identity = Arc::clone(&state.identity);
+
+    let (screen_w, screen_h) = primary_screen_size();
+    let local_ip = network::detect_local_wifi_ip();
+
+    let endpoint = if config.role == DeviceRole::Controller {
+        format!("{local_ip}:{}", config.lan_port)
+    } else {
+        config.server_url.clone()
+    };
+
+    {
+        let mut st = state.status.lock().unwrap();
+        st.running = true;
+        st.connected = false;
+        st.encrypted = false;
+        st.peer_count = 0;
+        st.endpoint = endpoint.clone();
+        st.last_event = "در حال راه‌اندازی هسته امن Rust (بدون اینترنت)...".to_string();
+    }
+
+    let (outbound_tx, outbound_rx) = mpsc::unbounded_channel::<WireMessage>();
+    let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<WireMessage>();
+    let clipboard = Arc::new(ClipboardBridge::new());
+
+    let app_handle = app.clone();
+    let status_arc = Arc::clone(&state.status);
+    let on_switch: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |is_remote| {
+        let mut st = status_arc.lock().unwrap();
+        st.active_target = if is_remote { "remote".into() } else { "local".into() };
+        st.last_event = if is_remote {
+            "کنترل روی سیستم دوم فعال است (رمزگذاری‌شده)".into()
+        } else {
+            "کنترل روی این سیستم فعال است".into()
+        };
+        let _ = app_handle.emit("kvm://status", st.clone());
+    });
+
+    if config.role == DeviceRole::Controller {
+        #[cfg(target_os = "windows")]
+        input_windows::start_controller_hooks(
+            config.clone(),
+            screen_w,
+            screen_h,
+            Arc::clone(&running),
+            Arc::clone(&active_remote),
+            outbound_tx.clone(),
+            Arc::clone(&on_switch),
+        );
+
+        #[cfg(target_os = "macos")]
+        input_macos::start_controller_hooks(
+            config.clone(),
+            screen_w,
+            screen_h,
+            Arc::clone(&running),
+            Arc::clone(&active_remote),
+            outbound_tx.clone(),
+            Arc::clone(&on_switch),
+        );
+    }
+
+    let status_for_net = Arc::clone(&state.status);
+    let app_for_net = app.clone();
+    let status_cb: network::StatusCallback =
+        Arc::new(move |connected, encrypted, latency_us, peer_fp, msg| {
+            let mut st = status_for_net.lock().unwrap();
+            st.connected = connected;
+            st.encrypted = encrypted;
+            st.peer_count = if connected { 1 } else { 0 };
+            st.latency_us = latency_us;
+            st.latency_ms = latency_us.map(|us| (us as f64) / 1000.0);
+            st.peer_fingerprint = peer_fp;
+            st.last_event = msg;
+            let _ = app_for_net.emit("kvm://status", st.clone());
+        });
+
+    let cfg_clone = config.clone();
+    let cb_clone = Arc::clone(&clipboard);
+    let tx_clone = outbound_tx.clone();
+    let run_clone = Arc::clone(&running);
+
+    tauri::async_runtime::spawn(async move {
+        cb_clone.spawn_watcher(Arc::clone(&run_clone), cfg_clone.sync_clipboard, tx_clone);
+
+        let net_run = Arc::clone(&run_clone);
+        let net_cfg = cfg_clone.clone();
+        let net_id = Arc::clone(&identity);
+        tokio::spawn(async move {
+            if net_cfg.role == DeviceRole::Controller {
+                network::run_direct_lan_server(
+                    net_cfg,
+                    net_id,
+                    net_run,
+                    outbound_rx,
+                    inbound_tx,
+                    status_cb,
+                )
+                .await;
+            } else {
+                network::run_direct_lan_client(
+                    net_cfg,
+                    net_id,
+                    net_run,
+                    outbound_rx,
+                    inbound_tx,
+                    status_cb,
+                )
+                .await;
+            }
+        });
+
+        while run_clone.load(Ordering::Relaxed) {
+            if let Some(msg) = inbound_rx.recv().await {
+                match &msg {
+                    WireMessage::ClipboardSynced { text } => {
+                        if cfg_clone.sync_clipboard {
+                            cb_clone.apply_remote(text);
+                        }
+                    }
+                    _ if cfg_clone.role == DeviceRole::Receiver => {
+                        #[cfg(target_os = "windows")]
+                        input_windows::apply_remote_input(
+                            &msg,
+                            screen_w,
+                            screen_h,
+                            cfg_clone.map_cmd_to_ctrl,
+                        );
+                        #[cfg(target_os = "macos")]
+                        input_macos::apply_remote_input(
+                            &msg,
+                            screen_w,
+                            screen_h,
+                            cfg_clone.map_cmd_to_ctrl,
+                        );
+                    }
+                    _ => {}
+                }
+            } else {
+                break;
+            }
+        }
+    });
+
+    state.status.lock().unwrap().clone()
+}
+
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .setup(|app| {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("synclink-kvm"));
+            let identity = Arc::new(DeviceIdentity::load_or_create(data_dir));
+            app.manage(AppRuntime::new(identity));
+
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_title("SyncLink KVM — ارتباط مستقیم و رمزگذاری‌شده");
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            get_system_info,
+            reset_trusted_peer,
+            open_accessibility_settings,
+            get_kvm_status,
+            start_kvm,
+            stop_kvm
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running SyncLink KVM");
+}
