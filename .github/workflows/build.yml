@@ -25,8 +25,8 @@ jobs:
         with:
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
-      - if: hashFiles('package.json') != ''
-        run: npm install
+      - name: Generate icons
+        run: npx --yes @tauri-apps/cli@2 icon src-tauri/icons/icon.png
 
       - uses: tauri-apps/tauri-action@v0
         with:
