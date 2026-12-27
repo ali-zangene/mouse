@@ -11,7 +11,7 @@ jobs:
         include:
           - os: windows-latest
             args: ''
-          - os: macos-latest
+          - os: macos-15-intel
             args: '--target universal-apple-darwin'
     runs-on: ${{ matrix.os }}
     steps:
