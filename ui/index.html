@@ -1,296 +1,202 @@
 <!doctype html>
 <html lang="fa" dir="rtl">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>KVMouse</title>
-    <style>
-      :root {
-        color-scheme: light;
-        --bg: #f8fafc;
-        --card: #ffffff;
-        --border: #e2e8f0;
-        --ink: #0f172a;
-        --muted: #64748b;
-        --accent: #2563eb;
-        --accent-soft: #eff6ff;
-        --success: #16a34a;
-        --warn: #d97706;
-      }
-      * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", Tahoma, sans-serif; }
-      body { margin: 0; background: var(--bg); color: var(--ink); padding: 20px; }
-      .shell { max-width: 920px; margin: 0 auto; display: grid; gap: 16px; }
-      .topbar {
-        display: flex; align-items: center; justify-content: space-between;
-        background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px;
-      }
-      .brand { font-size: 16px; font-weight: 700; }
-      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; direction: ltr; }
-      .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-      .card {
-        background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
-      }
-      .card h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
-      .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; font-size: 13px; }
-      label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
-      input, select {
-        width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px;
-        font-size: 13px; background: #fff; color: var(--ink);
-      }
-      .seg { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; background: #f1f5f9; padding: 4px; border-radius: 8px; }
-      .seg button {
-        border: 0; background: transparent; padding: 7px 10px; border-radius: 6px;
-        font-size: 12px; font-weight: 600; color: var(--muted); cursor: pointer;
-      }
-      .seg button.active { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
-      .stage {
-        display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px;
-        border: 1px dashed #cbd5e1; border-radius: 10px; background: #f1f5f9; direction: ltr;
-      }
-      .screen {
-        background: #fff; border: 2px solid var(--border); border-radius: 10px; padding: 16px; direction: rtl;
-        transition: border-color .15s;
-      }
-      .screen.focused { border-color: var(--accent); background: var(--accent-soft); }
-      .btn-primary {
-        border: 0; background: var(--accent); color: #fff; padding: 10px 18px; border-radius: 8px;
-        font-size: 13px; font-weight: 600; cursor: pointer;
-      }
-      .btn-danger {
-        border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; padding: 10px 18px;
-        border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer;
-      }
-      .alert {
-        display: none; align-items: center; justify-content: space-between; gap: 12px;
-        background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 12px 16px; border-radius: 10px; font-size: 13px;
-      }
-      .alert.show { display: flex; }
-      .status-text { font-size: 12px; color: var(--muted); }
-    </style>
-  </head>
-  <body>
-    <div class="shell">
-      <div class="topbar">
-        <div class="brand">همگام‌ساز KVM (نسخه بومی Rust)</div>
-        <div style="display:flex;align-items:center;gap:14px;">
-          <span id="sysBadge" class="status-text mono">Detecting...</span>
-          <button id="toggleBtn" class="btn-primary">شروع همگام‌سازی</button>
-        </div>
-      </div>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>KVMouse</title>
+<style>
+  :root{color-scheme:dark;--bg:#0b0e1a;--card:#141a2e;--card2:#1a2140;--border:#26305a;--ink:#f1f5ff;--muted:#94a3c8;--accent:#6d5cff;--accent2:#00c2ff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+  *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
+  body{margin:0;background:radial-gradient(900px 500px at 85% -10%,#2b1e6e 0,transparent 60%),radial-gradient(700px 420px at 0 110%,#063a5e 0,transparent 55%),var(--bg);color:var(--ink);padding:22px}
+  .shell{max-width:940px;margin:0 auto;display:grid;gap:16px}
+  .top{display:flex;align-items:center;justify-content:space-between;gap:14px}
+  .brand{display:flex;align-items:center;gap:12px}
+  .logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;font-size:24px}
+  .brand h1{margin:0;font-size:24px;letter-spacing:.2px}
+  .brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
+  .pill{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:600}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 0 rgba(245,158,11,.5);animation:pulse 1.6s infinite}
+  .dot.ok{background:var(--ok);animation:none}
+  @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(245,158,11,0)}100%{box-shadow:0 0 0 0 rgba(245,158,11,0)}}
+  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--border);border-radius:18px;padding:18px}
+  .card h2{margin:0 0 4px;font-size:16px}
+  .sub{color:var(--muted);font-size:12.5px;margin:0 0 14px;line-height:1.9}
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .step{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:14px;padding:12px;font-size:12.5px;line-height:1.9;color:var(--muted)}
+  .step b{color:var(--ink);display:block;font-size:13px}
+  .step .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;margin-bottom:6px}
+  .peer{display:flex;align-items:center;justify-content:space-between;gap:14px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:10px}
+  .peer .who{display:flex;align-items:center;gap:14px}
+  .peer .ic{font-size:30px}
+  .peer .name{font-weight:700;font-size:16px}
+  .peer .meta{color:var(--muted);font-size:12px;margin-top:3px}
+  .mono{font-family:ui-monospace,Menlo,Consolas,monospace;direction:ltr;unicode-bidi:embed}
+  .btn{border:0;border-radius:12px;padding:11px 20px;font-size:14px;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
+  .btn:disabled{opacity:.45;cursor:default}
+  .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--ink)}
+  .btn.danger{background:#3b1220;border:1px solid #7f1d2d;color:#fda4af}
+  .empty{text-align:center;color:var(--muted);padding:26px 10px;font-size:13.5px;line-height:2}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  input,select{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:14px;background:#0d1226;color:var(--ink)}
+  .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:13px}
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0d1226;padding:4px;border-radius:12px}
+  .seg button{border:0;background:transparent;padding:9px;border-radius:9px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}
+  .seg button.active{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
+  .pin{font-size:26px;letter-spacing:6px;text-align:center;font-weight:800}
+  .alert{display:none;background:#2b1d05;border:1px solid #92600a;color:#fcd34d;padding:12px 16px;border-radius:14px;font-size:13px;align-items:center;justify-content:space-between;gap:12px}
+  .alert.show{display:flex}
+  .foot{color:var(--muted);font-size:12px;line-height:2;text-align:center}
+  @media(max-width:760px){.grid2,.steps{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="top">
+    <div class="brand"><div class="logo">🖱️</div>
+      <div><h1>KVMouse</h1><p>یک موس و کیبورد برای دو سیستم · بدون اینترنت · رمزگذاری‌شده</p></div>
+    </div>
+    <div class="pill"><span id="dot" class="dot"></span><span id="stateText">در حال جستجوی سیستم دوم…</span></div>
+  </div>
 
-      <div id="macPermBanner" class="alert">
-        <span>برای کنترل موس و کیبورد در macOS، دسترسی Accessibility مورد نیاز است.</span>
-        <button id="openMacPermBtn" class="btn-primary" style="padding:6px 12px;font-size:12px;">باز کردن تنظیمات مک</button>
-      </div>
+  <div id="macPerm" class="alert"><span>در macOS دسترسی Accessibility لازم است تا موس و کیبورد کنترل شوند.</span>
+    <button id="macPermBtn" class="btn" style="padding:7px 14px;font-size:12px">باز کردن تنظیمات مک</button></div>
 
-      <div class="card">
-        <h2>نمای بصری دو سیستم و وضعیت اتصال رمزگذاری‌شده</h2>
-        <div id="visualStage" class="stage">
-          <div id="screenLocal" class="screen focused">
-            <div style="font-weight:700;font-size:14px;" id="localTitle">این دستگاه</div>
-            <div class="status-text" id="localMeta">آماده</div>
-            <div class="status-text mono" id="localFp" style="margin-top:6px;">—</div>
-          </div>
-          <div id="screenRemote" class="screen">
-            <div style="font-weight:700;font-size:14px;" id="remoteTitle">سیستم دوم</div>
-            <div class="status-text" id="remoteMeta">در انتظار اتصال</div>
-            <div class="status-text mono" id="remoteFp" style="margin-top:6px;">—</div>
-          </div>
-        </div>
-        <div class="row" style="margin-top:12px;margin-bottom:0;">
-          <span id="liveMsg" class="status-text">ارتباط فقط روی شبکه محلی وای‌فای (صفر مصرف اینترنت) با رمزگذاری ChaCha20-Poly1305.</span>
-          <span id="pingBox" class="status-text mono">—</span>
-        </div>
-      </div>
+  <div class="card">
+    <div class="steps">
+      <div class="step"><span class="n">۱</span><b>روی هر دو سیستم باز کن</b>KVMouse را روی هر دو کامپیوتر اجرا کن؛ هر دو باید به یک وای‌فای/شبکه وصل باشند.</div>
+      <div class="step"><span class="n">۲</span><b>سیستم دوم را انتخاب کن</b>اسم سیستم دیگر پایین ظاهر می‌شود؛ دکمه «اتصال» را بزن. PIN هر دو باید یکی باشد.</div>
+      <div class="step"><span class="n">۳</span><b>موس را به لبه ببر</b>نشانگر را به لبه صفحه ببر تا کنترل به سیستم دوم منتقل شود؛ برگشت هم از همان لبه است.</div>
+    </div>
+  </div>
 
-      <div class="grid2">
-        <div class="card">
-          <h2>اتصال مستقیم آفلاین (LAN فقط)</h2>
-          <div style="margin-bottom:12px;">
-            <label>نقش این سیستم</label>
-            <div class="seg">
-              <button id="roleCtrl" class="active" type="button">کنترل‌کننده (موس و کیبورد اصلی)</button>
-              <button id="roleRecv" type="button">گیرنده (سیستم دوم)</button>
-            </div>
-          </div>
-          <div style="margin-bottom:12px;">
-            <label>کد جفت‌سازی ۶ رقمی (PIN)</label>
-            <input id="pinInput" class="mono" value="298756" />
-          </div>
-          <div style="margin-bottom:12px;">
-            <label>گذرواژه امنیتی اضافه (اختیاری — توصیه‌شده)</label>
-            <input id="passInput" type="password" value="" placeholder="کلید مشترک بین دو سیستم" />
-          </div>
-          <div style="margin-bottom:12px;">
-            <label id="urlLabel">آدرس IP:Port محلی سیستم کنترل‌کننده (فقط رنج خصوصی)</label>
-            <input id="urlInput" class="mono" value="192.168.1.10:8765" />
-          </div>
-          <div class="row" style="margin-bottom:0;">
-            <span>قفل انحصاری روی همین دو دستگاه (Ed25519 Pinning)</span>
-            <input id="lockChk" type="checkbox" style="width:auto;" checked />
-          </div>
-        </div>
+  <div class="card">
+    <h2>سیستم‌های پیدا شده در شبکه</h2>
+    <p class="sub">کشف خودکار روی شبکه محلی انجام می‌شود. اگر چیزی دیده نمی‌شود: هر دو سیستم روی یک شبکه باشند، فایروال ویندوز/مک اجازه KVMouse را داده باشد (پورت‌های 8765 و 8766)، و شبکه روی حالت Private باشد.</p>
+    <div id="peers"><div class="empty">🔍 در حال جستجو…<br>روی سیستم دوم هم KVMouse را باز کن تا اینجا ظاهر شود.</div></div>
+    <div class="row" style="margin:14px 0 0">
+      <input id="manualIp" class="mono" placeholder="اتصال دستی: 192.168.1.20" style="flex:1">
+      <button id="manualBtn" class="btn ghost">اتصال دستی با IP</button>
+    </div>
+  </div>
 
-        <div class="card">
-          <h2>چیدمان لبه، کلیدها و امنیت نشست</h2>
-          <div style="margin-bottom:12px;">
-            <label>موقعیت سیستم دوم نسبت به سیستم اصلی</label>
-            <select id="edgeSelect">
-              <option value="right" selected>سمت راست</option>
-              <option value="left" >سمت چپ</option>
-              <option value="top" >بالا</option>
-              <option value="bottom" >پایین</option>
-            </select>
-          </div>
-          <div style="margin-bottom:12px;">
-            <label>سیستم‌عامل سیستم مقابل</label>
-            <select id="remoteOsSelect">
-              <option value="mac" selected>macOS</option>
-              <option value="windows" >Windows</option>
-            </select>
-          </div>
-          <div class="row">
-            <span>تطبیق خودکار Cmd (⌘) و Ctrl</span>
-            <input id="mapKeysChk" type="checkbox" style="width:auto;" checked />
-          </div>
-          <div class="row">
-            <span>همگام‌سازی خودکار کلیپ‌بورد (رمزگذاری‌شده)</span>
-            <input id="clipChk" type="checkbox" style="width:auto;" checked />
-          </div>
-          <div class="row" style="margin-top:12px;margin-bottom:0;border-top:1px solid var(--border);padding-top:10px;">
-            <span class="status-text" id="trustedState">دستگاه جفت‌شده: قفل نشده</span>
-            <button id="resetPairBtn" type="button" style="border:1px solid var(--border);background:#fff;padding:5px 10px;border-radius:6px;font-size:12px;cursor:pointer;">بازنشانی جفت‌سازی</button>
-          </div>
-        </div>
+  <div class="grid2">
+    <div class="card">
+      <h2>این سیستم</h2>
+      <p class="sub" id="meMeta">…</p>
+      <label>کد جفت‌سازی PIN (روی هر دو سیستم یکسان باشد)</label>
+      <input id="pin" class="mono pin" value="298756" maxlength="6">
+      <div style="height:12px"></div>
+      <label>نقش این سیستم</label>
+      <div class="seg">
+        <button id="roleCtrl" class="active" type="button">🎮 کنترل‌کننده</button>
+        <button id="roleRecv" type="button">🖥️ کنترل‌شونده</button>
       </div>
+      <p class="sub" style="margin:10px 0 0">کنترل‌کننده یعنی موس و کیبورد این سیستم، سیستم دوم را کنترل می‌کند. با زدن «اتصال» روی کارت سیستم دوم، این سیستم خودکار کنترل‌شونده می‌شود.</p>
     </div>
 
-    <script>
-      const invoke = window.__TAURI__?.core?.invoke;
-      const listen = window.__TAURI__?.event?.listen;
+    <div class="card">
+      <h2>تنظیمات انتقال</h2>
+      <label>سیستم دوم کدام سمت است؟</label>
+      <select id="edge"><option value="right">سمت راست</option><option value="left">سمت چپ</option><option value="top">بالا</option><option value="bottom">پایین</option></select>
+      <div style="height:12px"></div>
+      <div class="row"><span>تطبیق Cmd ⌘ و Ctrl</span><input id="mapKeys" type="checkbox" checked style="width:auto"></div>
+      <div class="row"><span>همگام‌سازی کلیپ‌بورد</span><input id="clip" type="checkbox" checked style="width:auto"></div>
+      <div class="row"><span>قفل روی همین دستگاه جفت‌شده</span><input id="lock" type="checkbox" checked style="width:auto"></div>
+      <div class="row" style="margin-top:14px">
+        <span id="liveMsg" style="color:var(--muted);font-size:12.5px">آماده</span>
+        <button id="stopBtn" class="btn danger" style="display:none">قطع اتصال</button>
+      </div>
+    </div>
+  </div>
 
-      let sysInfo = { os: 'windows', localIp: '127.0.0.1', screenWidth: 1920, screenHeight: 1080, accessibilityGranted: true, localFingerprint: '—', trustedPeerFingerprint: null };
-      let running = false;
-      let role = 'controller';
+  <p class="foot">ارتباط فقط روی شبکه محلی است و هیچ داده‌ای به اینترنت نمی‌رود · X25519 + Ed25519 + ChaCha20-Poly1305 · <span id="ping" class="mono"></span></p>
+</div>
 
-      const els = {
-        sysBadge: document.getElementById('sysBadge'),
-        toggleBtn: document.getElementById('toggleBtn'),
-        macPermBanner: document.getElementById('macPermBanner'),
-        openMacPermBtn: document.getElementById('openMacPermBtn'),
-        localTitle: document.getElementById('localTitle'),
-        localMeta: document.getElementById('localMeta'),
-        localFp: document.getElementById('localFp'),
-        remoteTitle: document.getElementById('remoteTitle'),
-        remoteMeta: document.getElementById('remoteMeta'),
-        remoteFp: document.getElementById('remoteFp'),
-        screenLocal: document.getElementById('screenLocal'),
-        screenRemote: document.getElementById('screenRemote'),
-        liveMsg: document.getElementById('liveMsg'),
-        pingBox: document.getElementById('pingBox'),
-        roleCtrl: document.getElementById('roleCtrl'),
-        roleRecv: document.getElementById('roleRecv'),
-        pinInput: document.getElementById('pinInput'),
-        passInput: document.getElementById('passInput'),
-        urlInput: document.getElementById('urlInput'),
-        lockChk: document.getElementById('lockChk'),
-        edgeSelect: document.getElementById('edgeSelect'),
-        remoteOsSelect: document.getElementById('remoteOsSelect'),
-        mapKeysChk: document.getElementById('mapKeysChk'),
-        clipChk: document.getElementById('clipChk'),
-        trustedState: document.getElementById('trustedState'),
-        resetPairBtn: document.getElementById('resetPairBtn'),
-      };
+<script>
+const invoke = window.__TAURI__?.core?.invoke;
+const listen = window.__TAURI__?.event?.listen;
+let sys = {os:'windows',deviceName:'این سیستم',localIp:'—',screenWidth:0,screenHeight:0,accessibilityGranted:true};
+let role = 'controller', connected = false, peers = [];
+const $ = id => document.getElementById(id);
 
-      function updateStatusUI(st) {
-        running = !!st.running;
-        els.toggleBtn.textContent = running ? 'توقف و پاک‌سازی کلیدها' : 'شروع اتصال امن';
-        els.toggleBtn.className = running ? 'btn-danger' : 'btn-primary';
-        els.liveMsg.textContent = st.lastEvent || '';
-        if (st.latencyUs) {
-          els.pingBox.textContent = st.latencyUs < 1000 ? st.latencyUs + ' µs' : (st.latencyUs / 1000).toFixed(2) + ' ms';
-        } else {
-          els.pingBox.textContent = st.encrypted ? 'E2EE Locked' : (st.connected ? 'Connected' : 'Offline');
-        }
-        if (st.peerFingerprint) {
-          els.remoteFp.textContent = 'FP: ' + st.peerFingerprint;
-          els.remoteMeta.textContent = 'متصل و رمزگذاری‌شده';
-          els.trustedState.textContent = 'قفل‌شده روی: ' + st.peerFingerprint;
-        } else if (!st.connected) {
-          els.remoteMeta.textContent = 'در انتظار اتصال امن';
-        }
+function config(serverUrl){
+  return {pin:$('pin').value.trim()||'298756',passphrase:'',strictLanOnly:true,
+    lockToPairedDevice:$('lock').checked,role,localOs:sys.os,
+    remoteOs:sys.os==='mac'?'windows':'mac',secondaryEdge:$('edge').value,
+    mapCmdToCtrl:$('mapKeys').checked,syncClipboard:$('clip').checked,
+    sensitivity:1.0,lanPort:8765,serverUrl:serverUrl||'',useLocalLan:true};
+}
+async function start(serverUrl){
+  if(!invoke) return;
+  await invoke('stop_kvm').catch(()=>{});
+  const st = await invoke('start_kvm',{config:config(serverUrl)});
+  updateStatus(st);
+}
+function setRole(r){
+  role=r;
+  $('roleCtrl').classList.toggle('active',r==='controller');
+  $('roleRecv').classList.toggle('active',r==='receiver');
+}
+$('roleCtrl').onclick=()=>{setRole('controller');start('');};
+$('roleRecv').onclick=()=>{setRole('receiver');};
+$('stopBtn').onclick=async()=>{ if(invoke) updateStatus(await invoke('stop_kvm')); setRole('controller'); start(''); };
+$('macPermBtn').onclick=()=>invoke&&invoke('open_accessibility_settings');
+$('manualBtn').onclick=()=>{
+  const ip=$('manualIp').value.trim(); if(!ip) return;
+  setRole('receiver'); start(ip.includes(':')?ip:ip+':8765');
+};
+$('pin').onchange=()=>{ if(role==='controller') start(''); };
 
-        const remoteFocused = st.activeTarget === 'remote';
-        els.screenLocal.classList.toggle('focused', !remoteFocused);
-        els.screenRemote.classList.toggle('focused', remoteFocused);
-      }
-
-      els.roleCtrl.onclick = () => {
-        role = 'controller';
-        els.roleCtrl.classList.add('active');
-        els.roleRecv.classList.remove('active');
-      };
-      els.roleRecv.onclick = () => {
-        role = 'receiver';
-        els.roleRecv.classList.add('active');
-        els.roleCtrl.classList.remove('active');
-      };
-
-      els.openMacPermBtn.onclick = () => invoke && invoke('open_accessibility_settings');
-
-      els.resetPairBtn.onclick = async () => {
-        if (!invoke) return;
-        await invoke('reset_trusted_peer');
-        els.trustedState.textContent = 'دستگاه جفت‌شده: قفل نشده';
-        els.remoteFp.textContent = '—';
-      };
-
-      els.toggleBtn.onclick = async () => {
-        if (!invoke) return;
-        if (running) {
-          const st = await invoke('stop_kvm');
-          updateStatusUI(st);
-          return;
-        }
-        const config = {
-          pin: els.pinInput.value.trim() || '298756',
-          passphrase: els.passInput.value,
-          strictLanOnly: true,
-          lockToPairedDevice: els.lockChk.checked,
-          role,
-          localOs: sysInfo.os,
-          remoteOs: els.remoteOsSelect.value,
-          secondaryEdge: els.edgeSelect.value,
-          mapCmdToCtrl: els.mapKeysChk.checked,
-          syncClipboard: els.clipChk.checked,
-          sensitivity: 1.00,
-          lanPort: 8765,
-          serverUrl: els.urlInput.value.trim(),
-          useLocalLan: true,
-        };
-        const st = await invoke('start_kvm', { config });
-        updateStatusUI(st);
-      };
-
-      async function boot() {
-        if (!invoke) return;
-        sysInfo = await invoke('get_system_info');
-        els.sysBadge.textContent = sysInfo.os.toUpperCase() + ' · ' + sysInfo.localIp + ' · Offline LAN';
-        els.localTitle.textContent = sysInfo.deviceName + ' (این سیستم)';
-        els.localMeta.textContent = sysInfo.os + ' · ' + sysInfo.screenWidth + '×' + sysInfo.screenHeight + ' · IP: ' + sysInfo.localIp;
-        els.localFp.textContent = 'FP: ' + (sysInfo.localFingerprint || '—');
-        if (sysInfo.trustedPeerFingerprint) {
-          els.remoteFp.textContent = 'FP: ' + sysInfo.trustedPeerFingerprint;
-          els.trustedState.textContent = 'قفل‌شده روی: ' + sysInfo.trustedPeerFingerprint;
-        }
-        if (sysInfo.os === 'mac' && !sysInfo.accessibilityGranted) {
-          els.macPermBanner.classList.add('show');
-        }
-        if (listen) {
-          await listen('kvm://status', (event) => updateStatusUI(event.payload));
-        }
-      }
-      boot();
-    </script>
-  </body>
+function renderPeers(){
+  const box=$('peers');
+  if(!peers.length){
+    box.innerHTML='<div class="empty">🔍 در حال جستجو…<br>روی سیستم دوم هم KVMouse را باز کن تا اینجا ظاهر شود.</div>';
+    if(!connected) $('stateText').textContent='در حال جستجوی سیستم دوم…';
+    return;
+  }
+  if(!connected) $('stateText').textContent=peers.length+' سیستم پیدا شد';
+  box.innerHTML='';
+  for(const p of peers){
+    const div=document.createElement('div'); div.className='peer';
+    const icon=p.os==='mac'?'🍎':'🪟';
+    const roleFa=p.role==='receiver'?'کنترل‌شونده':'آماده اتصال';
+    div.innerHTML=`<div class="who"><div class="ic">${icon}</div><div>
+      <div class="name"></div>
+      <div class="meta"><span class="mono">${p.ip}:${p.port}</span> · ${roleFa}</div></div></div>`;
+    div.querySelector('.name').textContent=p.name;
+    const btn=document.createElement('button'); btn.className='btn';
+    btn.textContent=connected?'متصل ✓':'اتصال و کنترل';
+    btn.disabled=connected||p.role==='receiver';
+    if(p.role==='receiver') btn.textContent='در حال اتصال به سیستم دیگر';
+    btn.onclick=()=>{ setRole('receiver'); $('stateText').textContent='در حال اتصال به '+p.name+'…'; start(p.ip+':'+p.port); };
+    div.appendChild(btn); box.appendChild(div);
+  }
+}
+function updateStatus(st){
+  connected=!!st.connected;
+  $('dot').classList.toggle('ok',connected);
+  $('liveMsg').textContent=st.lastEvent||'';
+  $('stopBtn').style.display=connected?'':'none';
+  if(connected) $('stateText').textContent='متصل و رمزگذاری‌شده ✓';
+  $('ping').textContent=st.latencyUs?(st.latencyUs<1000?st.latencyUs+' µs':(st.latencyUs/1000).toFixed(2)+' ms'):'';
+  renderPeers();
+}
+async function boot(){
+  if(!invoke) return;
+  sys=await invoke('get_system_info');
+  $('meMeta').innerHTML=`<b style="color:var(--ink)">${sys.deviceName}</b> · ${sys.os} · ${sys.screenWidth}×${sys.screenHeight}<br>IP این سیستم: <span class="mono">${sys.localIp}</span>`;
+  if(sys.os==='mac'&&!sys.accessibilityGranted) $('macPerm').classList.add('show');
+  peers=await invoke('get_peers'); renderPeers();
+  if(listen){
+    await listen('kvm://peers',e=>{peers=e.payload;renderPeers();});
+    await listen('kvm://status',e=>updateStatus(e.payload));
+  }
+  // Auto-start as controller so the other system can find + connect to us
+  // immediately; clicking a peer switches this side to receiver.
+  start('');
+}
+boot();
+</script>
+</body>
 </html>

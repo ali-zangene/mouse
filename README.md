@@ -173,3 +173,12 @@ npm run tauri build
 ---
 
 Built by [Ali Zangene — Codip](https://codip.ir) · ali@codip.ir
+
+## ✨ نسخه ۱.۱.۰ — کشف خودکار سیستم‌ها
+
+دیگر لازم نیست IP وارد کنید: KVMouse را روی هر دو سیستم باز کنید؛ هر سیستم، سیستم دیگر را خودکار در شبکه محلی پیدا می‌کند و اسمش در بخش «سیستم‌های پیدا شده» ظاهر می‌شود. روی «اتصال و کنترل» بزنید (PIN هر دو سیستم باید یکی باشد)، بعد موس را به لبه صفحه ببرید.
+
+اگر سیستمی دیده نشد: هر دو روی یک وای‌فای/شبکه باشند، شبکه ویندوز روی Private باشد و فایروال اجازه KVMouse (پورت‌های 8765 و 8766) را داده باشد. اتصال دستی با IP هم همچنان ممکن است.
+
+### v1.1.0 — Automatic discovery
+Open KVMouse on both computers on the same network; each finds the other automatically (UDP broadcast on port 8766). Click "Connect" on the other system's card (PIN must match), then move the mouse to the screen edge. Manual IP entry remains as fallback. Allow KVMouse through the firewall (ports 8765/8766) and keep the Windows network profile Private.

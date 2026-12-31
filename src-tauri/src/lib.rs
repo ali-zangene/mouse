@@ -1,4 +1,5 @@
 mod clipboard;
+mod discovery;
 mod input_macos;
 mod input_windows;
 mod network;
@@ -18,6 +19,8 @@ use crate::protocol::{DeviceRole, KvmConfig, KvmRuntimeStatus, OsType, SystemInf
 use crate::security::DeviceIdentity;
 
 struct AppRuntime {
+    peers: discovery::PeerMap,
+    role: Arc<Mutex<String>>,
     running: Arc<AtomicBool>,
     active_remote: Arc<AtomicBool>,
     identity: Arc<DeviceIdentity>,
@@ -27,6 +30,8 @@ struct AppRuntime {
 impl AppRuntime {
     fn new(identity: Arc<DeviceIdentity>) -> Self {
         Self {
+            peers: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            role: Arc::new(Mutex::new("controller".to_string())),
             running: Arc::new(AtomicBool::new(false)),
             active_remote: Arc::new(AtomicBool::new(false)),
             identity,
@@ -102,6 +107,14 @@ fn open_accessibility_settings() {
 }
 
 #[tauri::command]
+fn get_peers(state: State<'_, AppRuntime>) -> Vec<discovery::PeerInfo> {
+    let mut v: Vec<discovery::PeerInfo> =
+        state.peers.lock().unwrap().values().cloned().collect();
+    v.sort_by(|a, b| a.name.cmp(&b.name));
+    v
+}
+
+#[tauri::command]
 fn get_kvm_status(state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
     state.status.lock().unwrap().clone()
 }
@@ -127,6 +140,10 @@ fn stop_kvm(app: AppHandle, state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
 
 #[tauri::command]
 fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) -> KvmRuntimeStatus {
+    *state.role.lock().unwrap() = match config.role {
+        DeviceRole::Controller => "controller".to_string(),
+        DeviceRole::Receiver => "receiver".to_string(),
+    };
     state.running.store(false, Ordering::SeqCst);
     state.running.store(true, Ordering::SeqCst);
     state.active_remote.store(false, Ordering::SeqCst);
@@ -297,7 +314,43 @@ pub fn run() {
                 .app_data_dir()
                 .unwrap_or_else(|_| std::env::temp_dir().join("synclink-kvm"));
             let identity = Arc::new(DeviceIdentity::load_or_create(data_dir));
-            app.manage(AppRuntime::new(identity));
+            let runtime = AppRuntime::new(Arc::clone(&identity));
+            let peers = Arc::clone(&runtime.peers);
+            let role = Arc::clone(&runtime.role);
+            app.manage(runtime);
+
+            // Automatic LAN discovery from the moment the app opens, so the
+            // two computers see each other without typing any IP.
+            let (screen_w, screen_h) = primary_screen_size();
+            let _ = (screen_w, screen_h);
+            let device_name = std::env::var("COMPUTERNAME")
+                .or_else(|_| std::env::var("HOSTNAME"))
+                .unwrap_or_else(|_| match current_os() {
+                    OsType::Mac => "Mac".to_string(),
+                    OsType::Windows => "Windows PC".to_string(),
+                });
+            let me = discovery::PeerInfo {
+                id: identity.fingerprint.clone(),
+                name: device_name,
+                os: match current_os() {
+                    OsType::Mac => "mac".to_string(),
+                    OsType::Windows => "windows".to_string(),
+                },
+                role: "controller".to_string(),
+                ip: network::detect_local_wifi_ip(),
+                port: 8765,
+                fingerprint: identity.fingerprint.clone(),
+                last_seen: None,
+            };
+            let local_ip = network::detect_local_wifi_ip();
+            let app_handle = app.handle().clone();
+            let on_change: Arc<dyn Fn(Vec<discovery::PeerInfo>) + Send + Sync> =
+                Arc::new(move |peers| {
+                    let _ = app_handle.emit("kvm://peers", &peers);
+                });
+            tauri::async_runtime::spawn(discovery::run_discovery(
+                me, local_ip, peers, on_change, role,
+            ));
 
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_title("KVMouse — ارتباط مستقیم و رمزگذاری‌شده");
@@ -309,6 +362,7 @@ pub fn run() {
             reset_trusted_peer,
             open_accessibility_settings,
             get_kvm_status,
+            get_peers,
             start_kvm,
             stop_kvm
         ])
