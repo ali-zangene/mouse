@@ -1,6 +1,6 @@
 [package]
 name = "synclink-kvm"
-version = "1.1.0"
+version = "1.2.0"
 description = "KVMouse — share one mouse, keyboard and clipboard between two computers over your local network, encrypted and lag-free"
 authors = ["Ali Zangene (Codip)"]
 edition = "2021"
@@ -21,6 +21,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-uti
 arboard = "3.4"
 display-info = "0.5"
 local-ip-address = "0.6"
+ureq = { version = "2", features = ["json", "tls"] }
 
 # End-to-end encryption & mutual device identity pinning (offline LAN only)
 chacha20poly1305 = "0.10"

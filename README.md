@@ -182,3 +182,10 @@ Built by [Ali Zangene — Codip](https://codip.ir) · ali@codip.ir
 
 ### v1.1.0 — Automatic discovery
 Open KVMouse on both computers on the same network; each finds the other automatically (UDP broadcast on port 8766). Click "Connect" on the other system's card (PIN must match), then move the mouse to the screen edge. Manual IP entry remains as fallback. Allow KVMouse through the firewall (ports 8765/8766) and keep the Windows network profile Private.
+
+## 🔄 نسخه ۱.۲.۰ — به‌روزرسانی خودکار و رابط کدیپ
+
+KVMouse حالا خودش به‌روز می‌شود: هنگام باز شدن، آخرین نسخه را از GitHub Releases بررسی می‌کند و اگر نسخه جدیدی باشد، بنر به‌روزرسانی نشان می‌دهد؛ با یک کلیک دانلود و روی همان نسخه قبلی نصب می‌شود (بدون حذف و نصب دستی). دکمه «بررسی به‌روزرسانی» هم در بخش «درباره ما» هست. رابط کاربری با استایل کدیپ بازطراحی شد: سکشن‌های مرتب (شروع سریع، سیستم‌های پیدا شده، این سیستم، تنظیمات انتقال، درباره ما).
+
+### v1.2.0 — In-app updates & Codip UI
+KVMouse now updates itself from GitHub Releases: it checks on startup, shows an update banner, and installs the new version in place with one click — no uninstall/reinstall. A manual "Check for updates" button lives in the About section. The UI was redesigned in Codip style with tidy sections (Quick start, Discovered systems, This device, Settings, About).

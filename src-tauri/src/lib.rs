@@ -5,6 +5,7 @@ mod input_windows;
 mod network;
 mod protocol;
 mod security;
+mod updater;
 
 use display_info::DisplayInfo;
 use std::sync::{
@@ -364,7 +365,9 @@ pub fn run() {
             get_kvm_status,
             get_peers,
             start_kvm,
-            stop_kvm
+            stop_kvm,
+            updater::check_update,
+            updater::install_update
         ])
         .run(tauri::generate_context!())
         .expect("error while running KVMouse");

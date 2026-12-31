@@ -3,76 +3,146 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>KVMouse</title>
+<title>KVMouse · Codip</title>
 <style>
-  :root{color-scheme:dark;--bg:#0b0e1a;--card:#141a2e;--card2:#1a2140;--border:#26305a;--ink:#f1f5ff;--muted:#94a3c8;--accent:#6d5cff;--accent2:#00c2ff;--ok:#22c55e;--warn:#f59e0b;--bad:#ef4444}
+  :root{color-scheme:dark;
+    --bg:#070b16;--panel:#0d1424;--panel2:#111a30;--line:#1d2a47;
+    --ink:#f2f6ff;--muted:#93a4c7;--faint:#64769c;
+    --codip:#0066ff;--codip2:#38b6ff;--ok:#22c55e;--warn:#f59e0b;--bad:#fb7185}
   *{box-sizing:border-box;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif}
-  body{margin:0;background:radial-gradient(900px 500px at 85% -10%,#2b1e6e 0,transparent 60%),radial-gradient(700px 420px at 0 110%,#063a5e 0,transparent 55%),var(--bg);color:var(--ink);padding:22px}
-  .shell{max-width:940px;margin:0 auto;display:grid;gap:16px}
-  .top{display:flex;align-items:center;justify-content:space-between;gap:14px}
-  .brand{display:flex;align-items:center;gap:12px}
-  .logo{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,var(--accent),var(--accent2));display:grid;place-items:center;font-size:24px}
-  .brand h1{margin:0;font-size:24px;letter-spacing:.2px}
+  body{margin:0;color:var(--ink);padding:20px 22px 26px;
+    background:
+      radial-gradient(820px 420px at 88% -12%,rgba(0,102,255,.28) 0,transparent 60%),
+      radial-gradient(640px 380px at -6% 108%,rgba(56,182,255,.14) 0,transparent 55%),
+      var(--bg)}
+  .shell{max-width:960px;margin:0 auto;display:grid;gap:14px}
+
+  /* header */
+  .top{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:2px 2px 4px}
+  .brand{display:flex;align-items:center;gap:13px}
+  .logo{width:50px;height:50px;border-radius:15px;display:grid;place-items:center;
+    background:linear-gradient(140deg,var(--codip),var(--codip2));
+    box-shadow:0 8px 24px rgba(0,102,255,.35);font-size:25px}
+  .brand h1{margin:0;font-size:25px;font-weight:800;letter-spacing:.2px}
+  .brand h1 .by{color:var(--codip2);font-size:13px;font-weight:700;margin-inline-start:7px}
   .brand p{margin:2px 0 0;color:var(--muted);font-size:12px}
-  .pill{display:flex;align-items:center;gap:8px;background:var(--card);border:1px solid var(--border);border-radius:999px;padding:8px 14px;font-size:13px;font-weight:600}
-  .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);box-shadow:0 0 0 0 rgba(245,158,11,.5);animation:pulse 1.6s infinite}
+  .pill{display:flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);
+    border-radius:999px;padding:9px 15px;font-size:13px;font-weight:700;white-space:nowrap}
+  .dot{width:10px;height:10px;border-radius:50%;background:var(--warn);animation:pulse 1.6s infinite}
   .dot.ok{background:var(--ok);animation:none}
   @keyframes pulse{70%{box-shadow:0 0 0 9px rgba(245,158,11,0)}100%{box-shadow:0 0 0 0 rgba(245,158,11,0)}}
-  .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--border);border-radius:18px;padding:18px}
-  .card h2{margin:0 0 4px;font-size:16px}
-  .sub{color:var(--muted);font-size:12.5px;margin:0 0 14px;line-height:1.9}
+
+  /* sections */
+  .card{background:linear-gradient(180deg,var(--panel2),var(--panel));
+    border:1px solid var(--line);border-radius:18px;padding:18px}
+  .head{display:flex;align-items:baseline;justify-content:space-between;gap:10px;margin-bottom:4px}
+  .head h2{margin:0;font-size:15.5px;font-weight:800;display:flex;align-items:center;gap:8px}
+  .head h2::before{content:"";width:4px;height:16px;border-radius:3px;
+    background:linear-gradient(180deg,var(--codip2),var(--codip))}
+  .head .tag{color:var(--faint);font-size:11px;font-weight:700;letter-spacing:.6px;direction:ltr}
+  .sub{color:var(--muted);font-size:12.5px;margin:0 0 14px;line-height:1.95}
+
   .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
-  .step{background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:14px;padding:12px;font-size:12.5px;line-height:1.9;color:var(--muted)}
-  .step b{color:var(--ink);display:block;font-size:13px}
-  .step .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--accent);color:#fff;font-size:12px;margin-bottom:6px}
-  .peer{display:flex;align-items:center;justify-content:space-between;gap:14px;background:rgba(255,255,255,.03);border:1px solid var(--border);border-radius:16px;padding:16px;margin-bottom:10px}
+  .step{background:rgba(255,255,255,.025);border:1px solid var(--line);border-radius:14px;
+    padding:13px;font-size:12.5px;line-height:1.9;color:var(--muted)}
+  .step b{color:var(--ink);display:block;font-size:13px;margin-bottom:2px}
+  .step .n{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;
+    background:linear-gradient(140deg,var(--codip),var(--codip2));color:#fff;
+    font-size:12px;font-weight:800;margin-bottom:7px}
+
+  .peer{display:flex;align-items:center;justify-content:space-between;gap:14px;
+    background:rgba(0,102,255,.05);border:1px solid var(--line);border-radius:16px;
+    padding:15px 16px;margin-bottom:10px}
   .peer .who{display:flex;align-items:center;gap:14px}
-  .peer .ic{font-size:30px}
-  .peer .name{font-weight:700;font-size:16px}
+  .peer .ic{width:46px;height:46px;border-radius:13px;display:grid;place-items:center;font-size:23px;
+    background:var(--panel);border:1px solid var(--line)}
+  .peer .name{font-weight:800;font-size:15.5px}
   .peer .meta{color:var(--muted);font-size:12px;margin-top:3px}
   .mono{font-family:ui-monospace,Menlo,Consolas,monospace;direction:ltr;unicode-bidi:embed}
-  .btn{border:0;border-radius:12px;padding:11px 20px;font-size:14px;font-weight:700;cursor:pointer;background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
-  .btn:disabled{opacity:.45;cursor:default}
-  .btn.ghost{background:transparent;border:1px solid var(--border);color:var(--ink)}
-  .btn.danger{background:#3b1220;border:1px solid #7f1d2d;color:#fda4af}
-  .empty{text-align:center;color:var(--muted);padding:26px 10px;font-size:13.5px;line-height:2}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-  label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
-  input,select{width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:10px;font-size:14px;background:#0d1226;color:var(--ink)}
+  .btn{border:0;border-radius:12px;padding:11px 20px;font-size:13.5px;font-weight:800;cursor:pointer;
+    background:linear-gradient(140deg,var(--codip),var(--codip2));color:#fff;
+    box-shadow:0 6px 18px rgba(0,102,255,.28)}
+  .btn:disabled{opacity:.45;cursor:default;box-shadow:none}
+  .btn.ghost{background:transparent;border:1px solid var(--line);color:var(--ink);box-shadow:none}
+  .btn.danger{background:#2c1018;border:1px solid #6d1f31;color:#fda4af;box-shadow:none}
+  .empty{text-align:center;color:var(--muted);padding:24px 10px;font-size:13.5px;line-height:2}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:600}
+  input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:11px;
+    font-size:14px;background:#0a1120;color:var(--ink);outline:none}
+  input:focus,select:focus{border-color:var(--codip)}
   .row{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px;font-size:13px}
-  .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0d1226;padding:4px;border-radius:12px}
-  .seg button{border:0;background:transparent;padding:9px;border-radius:9px;font-size:13px;font-weight:700;color:var(--muted);cursor:pointer}
-  .seg button.active{background:linear-gradient(135deg,var(--accent),var(--accent2));color:#fff}
-  .pin{font-size:26px;letter-spacing:6px;text-align:center;font-weight:800}
-  .alert{display:none;background:#2b1d05;border:1px solid #92600a;color:#fcd34d;padding:12px 16px;border-radius:14px;font-size:13px;align-items:center;justify-content:space-between;gap:12px}
+  .seg{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:#0a1120;padding:4px;border-radius:12px}
+  .seg button{border:0;background:transparent;padding:9px;border-radius:9px;font-size:13px;
+    font-weight:800;color:var(--muted);cursor:pointer}
+  .seg button.active{background:linear-gradient(140deg,var(--codip),var(--codip2));color:#fff}
+  .pin{font-size:26px;letter-spacing:7px;text-align:center;font-weight:800}
+  .alert{display:none;background:#2b1d05;border:1px solid #92600a;color:#fcd34d;
+    padding:12px 16px;border-radius:14px;font-size:13px;align-items:center;
+    justify-content:space-between;gap:12px}
   .alert.show{display:flex}
-  .foot{color:var(--muted);font-size:12px;line-height:2;text-align:center}
-  @media(max-width:760px){.grid2,.steps{grid-template-columns:1fr}}
+
+  /* update */
+  .update{display:none;align-items:center;justify-content:space-between;gap:14px;
+    background:linear-gradient(90deg,rgba(0,102,255,.16),rgba(56,182,255,.07));
+    border:1px solid rgba(0,102,255,.45);border-radius:16px;padding:14px 16px}
+  .update.show{display:flex}
+  .update b{font-size:14px}
+  .update p{margin:3px 0 0;color:var(--muted);font-size:12px}
+  .bar{display:none;height:7px;border-radius:99px;background:#0a1120;overflow:hidden;margin-top:9px}
+  .bar.show{display:block}
+  .bar i{display:block;height:100%;width:0;border-radius:99px;
+    background:linear-gradient(90deg,var(--codip),var(--codip2));transition:width .25s}
+
+  /* about */
+  .about{display:flex;gap:16px;align-items:flex-start}
+  .about .mark{flex:none;width:58px;height:58px;border-radius:17px;display:grid;place-items:center;
+    background:#fff;color:var(--codip);font-size:30px;font-weight:900}
+  .about p{margin:0;color:var(--muted);font-size:12.5px;line-height:2}
+  .about b{color:var(--ink)}
+  .links{display:flex;gap:8px;flex-wrap:wrap;margin-top:11px}
+  .links a{color:var(--codip2);text-decoration:none;font-size:12.5px;font-weight:700;
+    border:1px solid var(--line);border-radius:999px;padding:6px 13px;background:rgba(255,255,255,.02)}
+  .foot{color:var(--faint);font-size:11.5px;line-height:2;text-align:center}
+  @media(max-width:760px){.grid2,.steps{grid-template-columns:1fr}.top{flex-wrap:wrap}}
 </style>
 </head>
 <body>
 <div class="shell">
+
   <div class="top">
     <div class="brand"><div class="logo">🖱️</div>
-      <div><h1>KVMouse</h1><p>یک موس و کیبورد برای دو سیستم · بدون اینترنت · رمزگذاری‌شده</p></div>
+      <div><h1>KVMouse<span class="by">by Codip</span></h1>
+      <p>یک موس و کیبورد برای دو سیستم · بدون اینترنت · رمزگذاری‌شده</p></div>
     </div>
     <div class="pill"><span id="dot" class="dot"></span><span id="stateText">در حال جستجوی سیستم دوم…</span></div>
+  </div>
+
+  <div id="updateBox" class="update">
+    <div style="flex:1">
+      <b id="updateTitle">به‌روزرسانی آماده است</b>
+      <p id="updateMsg">نسخه جدید از گیت‌هاب دانلود و خودکار نصب می‌شود؛ نیازی به حذف و نصب دستی نیست.</p>
+      <div id="updateBar" class="bar"><i id="updateFill"></i></div>
+    </div>
+    <button id="updateBtn" class="btn">به‌روزرسانی کن</button>
   </div>
 
   <div id="macPerm" class="alert"><span>در macOS دسترسی Accessibility لازم است تا موس و کیبورد کنترل شوند.</span>
     <button id="macPermBtn" class="btn" style="padding:7px 14px;font-size:12px">باز کردن تنظیمات مک</button></div>
 
   <div class="card">
+    <div class="head"><h2>شروع سریع</h2><span class="tag">QUICK START</span></div>
+    <p class="sub">سه قدم تا کنترل هر دو سیستم با یک موس.</p>
     <div class="steps">
-      <div class="step"><span class="n">۱</span><b>روی هر دو سیستم باز کن</b>KVMouse را روی هر دو کامپیوتر اجرا کن؛ هر دو باید به یک وای‌فای/شبکه وصل باشند.</div>
-      <div class="step"><span class="n">۲</span><b>سیستم دوم را انتخاب کن</b>اسم سیستم دیگر پایین ظاهر می‌شود؛ دکمه «اتصال» را بزن. PIN هر دو باید یکی باشد.</div>
-      <div class="step"><span class="n">۳</span><b>موس را به لبه ببر</b>نشانگر را به لبه صفحه ببر تا کنترل به سیستم دوم منتقل شود؛ برگشت هم از همان لبه است.</div>
+      <div class="step"><span class="n">۱</span><b>روی هر دو سیستم باز کن</b>KVMouse را روی هر دو کامپیوتر اجرا کن؛ هر دو به یک وای‌فای/شبکه وصل باشند.</div>
+      <div class="step"><span class="n">۲</span><b>سیستم دوم را انتخاب کن</b>اسم سیستم دیگر پایین ظاهر می‌شود؛ «اتصال» را بزن. PIN هر دو یکی باشد.</div>
+      <div class="step"><span class="n">۳</span><b>موس را به لبه ببر</b>نشانگر را به لبه صفحه ببر تا کنترل منتقل شود؛ برگشت هم از همان لبه است.</div>
     </div>
   </div>
 
   <div class="card">
-    <h2>سیستم‌های پیدا شده در شبکه</h2>
-    <p class="sub">کشف خودکار روی شبکه محلی انجام می‌شود. اگر چیزی دیده نمی‌شود: هر دو سیستم روی یک شبکه باشند، فایروال ویندوز/مک اجازه KVMouse را داده باشد (پورت‌های 8765 و 8766)، و شبکه روی حالت Private باشد.</p>
+    <div class="head"><h2>سیستم‌های پیدا شده در شبکه</h2><span class="tag">DISCOVERED</span></div>
+    <p class="sub">کشف خودکار روی شبکه محلی. اگر چیزی دیده نمی‌شود: هر دو سیستم روی یک شبکه باشند، فایروال اجازه KVMouse را داده باشد (پورت‌های 8765 و 8766) و شبکه روی Private باشد.</p>
     <div id="peers"><div class="empty">🔍 در حال جستجو…<br>روی سیستم دوم هم KVMouse را باز کن تا اینجا ظاهر شود.</div></div>
     <div class="row" style="margin:14px 0 0">
       <input id="manualIp" class="mono" placeholder="اتصال دستی: 192.168.1.20" style="flex:1">
@@ -82,7 +152,7 @@
 
   <div class="grid2">
     <div class="card">
-      <h2>این سیستم</h2>
+      <div class="head"><h2>این سیستم</h2><span class="tag">THIS DEVICE</span></div>
       <p class="sub" id="meMeta">…</p>
       <label>کد جفت‌سازی PIN (روی هر دو سیستم یکسان باشد)</label>
       <input id="pin" class="mono pin" value="298756" maxlength="6">
@@ -92,11 +162,11 @@
         <button id="roleCtrl" class="active" type="button">🎮 کنترل‌کننده</button>
         <button id="roleRecv" type="button">🖥️ کنترل‌شونده</button>
       </div>
-      <p class="sub" style="margin:10px 0 0">کنترل‌کننده یعنی موس و کیبورد این سیستم، سیستم دوم را کنترل می‌کند. با زدن «اتصال» روی کارت سیستم دوم، این سیستم خودکار کنترل‌شونده می‌شود.</p>
+      <p class="sub" style="margin:10px 0 0">با زدن «اتصال» روی کارت سیستم دوم، این سیستم خودکار کنترل‌شونده می‌شود.</p>
     </div>
 
     <div class="card">
-      <h2>تنظیمات انتقال</h2>
+      <div class="head"><h2>تنظیمات انتقال</h2><span class="tag">SETTINGS</span></div>
       <label>سیستم دوم کدام سمت است؟</label>
       <select id="edge"><option value="right">سمت راست</option><option value="left">سمت چپ</option><option value="top">بالا</option><option value="bottom">پایین</option></select>
       <div style="height:12px"></div>
@@ -110,7 +180,26 @@
     </div>
   </div>
 
-  <p class="foot">ارتباط فقط روی شبکه محلی است و هیچ داده‌ای به اینترنت نمی‌رود · X25519 + Ed25519 + ChaCha20-Poly1305 · <span id="ping" class="mono"></span></p>
+  <div class="card">
+    <div class="head"><h2>درباره ما</h2><span class="tag">ABOUT CODIP</span></div>
+    <div class="about">
+      <div class="mark">C</div>
+      <div>
+        <p><b>KVMouse</b> ساخته <b>کدیپ (Codip)</b> است؛ ابزاری برای کنترل دو کامپیوتر با یک موس و کیبورد،
+        فقط روی شبکه محلی و بدون اینترنت، با رمزگذاری سرتاسری و بدون لگ.
+        نسخه فعلی: <span id="ver" class="mono">1.2.0</span></p>
+        <div class="links">
+          <a href="https://codip.ir" target="_blank" rel="noreferrer">🌐 codip.ir</a>
+          <a href="https://github.com/ali-zangene/mouse" target="_blank" rel="noreferrer">🐙 گیت‌هاب KVMouse</a>
+          <a href="https://github.com/ali-zangene/mouse/releases" target="_blank" rel="noreferrer">⬇️ همه نسخه‌ها</a>
+          <button id="checkBtn" class="btn ghost" style="padding:6px 14px;font-size:12.5px;border-radius:999px">🔄 بررسی به‌روزرسانی</button>
+        </div>
+        <p id="updateStatus" style="margin-top:9px;font-size:12px"></p>
+      </div>
+    </div>
+  </div>
+
+  <p class="foot">ارتباط فقط روی شبکه محلی است و هیچ داده‌ای به اینترنت نمی‌رود · X25519 + Ed25519 + ChaCha20-Poly1305 · <span id="ping" class="mono"></span><br>ساخته‌شده با ❤️ در کدیپ</p>
 </div>
 
 <script>
@@ -147,6 +236,48 @@ $('manualBtn').onclick=()=>{
   setRole('receiver'); start(ip.includes(':')?ip:ip+':8765');
 };
 $('pin').onchange=()=>{ if(role==='controller') start(''); };
+
+/* ---- in-app update (GitHub Releases) ---- */
+function showUpdate(info){
+  if(info && info.currentVersion) $('ver').textContent = info.currentVersion;
+  if(info && info.updateAvailable){
+    $('updateTitle').textContent = 'نسخه ' + info.latestVersion + ' آماده است 🎉';
+    $('updateBox').classList.add('show');
+  }
+}
+async function checkUpdate(manual){
+  if(!invoke) return;
+  if(manual) $('updateStatus').textContent = 'در حال بررسی…';
+  try{
+    const info = await invoke('check_update');
+    showUpdate(info);
+    if(manual) $('updateStatus').textContent = info.updateAvailable
+      ? 'نسخه ' + info.latestVersion + ' آماده نصب است.'
+      : 'آخرین نسخه را داری ✓';
+  }catch(e){
+    if(manual) $('updateStatus').textContent = 'بررسی ناموفق بود؛ اینترنت را چک کن.';
+  }
+}
+$('checkBtn').onclick = () => checkUpdate(true);
+$('updateBtn').onclick = async () => {
+  if(!invoke) return;
+  $('updateBtn').disabled = true;
+  $('updateBar').classList.add('show');
+  try{ await invoke('install_update'); }
+  catch(e){
+    $('updateMsg').textContent = 'به‌روزرسانی ناموفق بود: ' + e;
+    $('updateBtn').disabled = false;
+  }
+};
+function onUpdateProgress(p){
+  if(p.phase==='available') $('updateBox').classList.add('show');
+  if(p.message) $('updateMsg').textContent = p.message;
+  if(typeof p.percent==='number'){
+    $('updateBar').classList.add('show');
+    $('updateFill').style.width = p.percent + '%';
+  }
+  if(p.phase==='error') $('updateBtn').disabled = false;
+}
 
 function renderPeers(){
   const box=$('peers');
@@ -191,10 +322,10 @@ async function boot(){
   if(listen){
     await listen('kvm://peers',e=>{peers=e.payload;renderPeers();});
     await listen('kvm://status',e=>updateStatus(e.payload));
+    await listen('kvm://update',e=>onUpdateProgress(e.payload));
   }
-  // Auto-start as controller so the other system can find + connect to us
-  // immediately; clicking a peer switches this side to receiver.
   start('');
+  checkUpdate(false); // silent update check on startup
 }
 boot();
 </script>
