@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "tauri": "tauri"
+    "tauri": "npx --yes @tauri-apps/cli@2"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
