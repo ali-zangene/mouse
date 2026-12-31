@@ -1,7 +1,7 @@
 #[cfg(target_os = "macos")]
 use core_foundation::runloop::{kCFRunLoopCommonModes, CFRunLoop};
 #[cfg(target_os = "macos")]
-use core_graphics::display::{CGDisplay, CGWarpMouseCursorPosition};
+use core_graphics::display::CGDisplay;
 #[cfg(target_os = "macos")]
 use core_graphics::event::{
     CGEvent, CGEventFlags, CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement,
@@ -185,7 +185,7 @@ pub fn start_controller_hooks(
                                 let cy = (screen_h / 2) as f64;
                                 *last_x.lock().unwrap() = cx;
                                 *last_y.lock().unwrap() = cy;
-                                let _ = CGWarpMouseCursorPosition(CGPoint::new(cx, cy));
+                                let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(cx, cy));
                                 return None;
                             }
                             return Some(event.to_owned());
@@ -221,7 +221,7 @@ pub fn start_controller_hooks(
                             let _ = tx.send(WireMessage::MouseMove { x: rx, y: ry });
                             *last_x.lock().unwrap() = cx;
                             *last_y.lock().unwrap() = cy;
-                            let _ = CGWarpMouseCursorPosition(CGPoint::new(cx, cy));
+                            let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(cx, cy));
                             return None;
                         }
                     }
