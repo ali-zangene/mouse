@@ -1,7 +1,12 @@
 name: Build
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -25,17 +30,38 @@ jobs:
         with:
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install Tauri CLI
+        run: npm install
+
       - name: Generate icons
-        run: npx --yes @tauri-apps/cli@2 icon src-tauri/icons/icon.png
+        run: npx tauri icon src-tauri/icons/icon.png
+
+      - name: Run unit tests
+        working-directory: src-tauri
+        run: cargo test --lib
 
       - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tagName: v__VERSION__
+          releaseName: 'SyncLink KVM v__VERSION__'
+          releaseBody: 'نصب‌کننده ویندوز و مک SyncLink KVM'
+          releaseDraft: false
+          prerelease: false
           args: ${{ matrix.args }}
 
       - uses: actions/upload-artifact@v6
         with:
           name: installer-${{ runner.os }}
+          if-no-files-found: error
+          retention-days: 30
           path: |
-            **/release/bundle/**/*.msi
-            **/release/bundle/**/*.exe
-            **/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.msi
+            src-tauri/target/release/bundle/**/*.exe
+            src-tauri/target/universal-apple-darwin/release/bundle/**/*.dmg
+            src-tauri/target/release/bundle/**/*.dmg
