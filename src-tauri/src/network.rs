@@ -666,13 +666,24 @@ mod tests {
         let (a_in_tx, mut a_in_rx) = mpsc::unbounded_channel();
         let (b_out_tx, b_out_rx) = mpsc::unbounded_channel();
         let (b_in_tx, mut b_in_rx) = mpsc::unbounded_channel();
-        let status: StatusCallback = Arc::new(|_, _, _, _, _| {});
+        let connected_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let cc = Arc::clone(&connected_count);
+        let status: StatusCallback = Arc::new(move |connected, _, _, _, _| {
+            if connected { cc.fetch_add(1, Ordering::SeqCst); }
+        });
         let server = tokio::spawn(run_direct_lan_server(
             test_config(DeviceRole::Controller, port, String::new()),
             id_a, session.clone(), a_out_rx, a_in_tx, Arc::clone(&status)));
         let client = tokio::spawn(run_direct_lan_client(
             test_config(DeviceRole::Receiver, port, format!("127.0.0.1:{port}")),
             id_b, session.clone(), b_out_rx, b_in_tx, status));
+        // Wait for both sides to finish the handshake (queued pre-connect
+        // messages are drained by design, like stale mouse moves).
+        for _ in 0..200 {
+            if connected_count.load(Ordering::SeqCst) >= 2 { break; }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(connected_count.load(Ordering::SeqCst) >= 2, "both sides connected");
         // B -> A
         b_out_tx.send(WireMessage::MouseMove { x: 0.25, y: 0.75 }).unwrap();
         let got = tokio::time::timeout(Duration::from_secs(10), a_in_rx.recv()).await
