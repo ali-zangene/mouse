@@ -251,6 +251,7 @@ pub struct SystemInfo {
     pub screen_width: u32,
     pub screen_height: u32,
     pub accessibility_granted: bool,
+    pub input_monitoring_granted: bool,
     pub local_fingerprint: String,
     pub trusted_peer_fingerprint: Option<String>,
 }
@@ -318,9 +319,32 @@ mod tests {
     }
 
     #[test]
+    fn screen_switch_roundtrip_both_directions() {
+        for target in ["remote", "local"] {
+            let msg = WireMessage::ScreenSwitch { target: target.into() };
+            match WireMessage::decode_binary(&msg.encode_binary()) {
+                Some(WireMessage::ScreenSwitch { target: t }) => assert_eq!(t, target),
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert_eq!(EdgeSide::Right.opposite(), EdgeSide::Left);
+        assert_eq!(EdgeSide::Top.opposite(), EdgeSide::Bottom);
+    }
+
+    #[test]
     fn garbage_is_rejected() {
         assert!(WireMessage::decode_binary(&[]).is_none());
         assert!(WireMessage::decode_binary(&[0xFF, 1, 2, 3]).is_none());
         assert!(WireMessage::decode_binary(&[0x01, 0, 0]).is_none());
     }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionsStatus {
+    pub os: OsType,
+    pub accessibility_granted: bool,
+    pub input_monitoring_granted: bool,
+    pub capture_active: bool,
+    pub capture_error: Option<String>,
 }

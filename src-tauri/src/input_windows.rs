@@ -40,6 +40,7 @@ struct HookRuntime {
     edge: EdgeSide,
     sensitivity: f64,
     active_remote: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
     remote_x: Mutex<f64>,
     remote_y: Mutex<f64>,
     on_switch: Arc<dyn Fn(bool) + Send + Sync>,
@@ -146,6 +147,10 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
                             let x = info.pt.x;
                             let y = info.pt.y;
                             if !is_remote {
+                                // Never trap the cursor with no peer connected.
+                                if !rt.connected.load(Ordering::Relaxed) {
+                                    return CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam);
+                                }
                                 let crossed = match rt.edge {
                                     EdgeSide::Right => x >= rt.screen_w - 2,
                                     EdgeSide::Left => x <= 2,
@@ -245,7 +250,7 @@ unsafe extern "system" fn keyboard_hook_proc(code: i32, wparam: WPARAM, lparam: 
                         let is_up = msg_id == WM_KEYUP || msg_id == WM_SYSKEYUP;
                         let vk = info.vkCode as u16;
 
-                        if vk == VK_F8 && is_down {
+                        if vk == VK_F8 && is_down && rt.connected.load(Ordering::Relaxed) {
                             let next = !rt.active_remote.load(Ordering::Relaxed);
                             rt.active_remote.store(next, Ordering::Relaxed);
                             (rt.on_switch)(next);
@@ -277,6 +282,7 @@ pub fn start_controller_hooks(
     screen_h: u32,
     running: Arc<AtomicBool>,
     active_remote: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
     tx: mpsc::UnboundedSender<WireMessage>,
     on_switch: Arc<dyn Fn(bool) + Send + Sync>,
 ) {
@@ -288,6 +294,7 @@ pub fn start_controller_hooks(
         edge: config.secondary_edge,
         sensitivity: config.sensitivity,
         active_remote,
+        connected,
         remote_x: Mutex::new(0.5),
         remote_y: Mutex::new(0.5),
         on_switch,
@@ -297,6 +304,14 @@ pub fn start_controller_hooks(
         let hmod = GetModuleHandleW(std::ptr::null());
         let m_hook = SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_hook_proc), hmod, 0);
         let k_hook = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_hook_proc), hmod, 0);
+        if m_hook.is_null() || k_hook.is_null() {
+            crate::input_macos::set_capture_state(
+                false,
+                Some("نصب هوک موس و کیبورد ویندوز ناموفق بود؛ برنامه را با دسترسی مدیر اجرا کن.".into()),
+            );
+        } else {
+            crate::input_macos::set_capture_state(true, None);
+        }
         let mut msg: MSG = std::mem::zeroed();
         while running.load(Ordering::Relaxed) && GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
             TranslateMessage(&msg);
@@ -405,6 +420,7 @@ pub fn start_controller_hooks(
     _screen_h: u32,
     _running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _active_remote: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _connected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _tx: tokio::sync::mpsc::UnboundedSender<WireMessage>,
     _on_switch: std::sync::Arc<dyn Fn(bool) + Send + Sync>,
 ) {}

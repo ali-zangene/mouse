@@ -11,6 +11,13 @@ Windows ↔ macOS are all supported.
 Built with **Rust + Tauri v2**, so the app is small, native and fast on both
 platforms.
 
+## What's new in 1.4.0
+
+- True bidirectional mouse + keyboard: both computers capture and apply input; cross either edge (or press F8) to switch control.
+- macOS permissions panel: Accessibility + Input Monitoring are requested and live-checked; capture auto-activates after granting, with clear in-app errors instead of silent failure.
+- Smaller Codip window (440×680), minimize/close to tray or menu bar, embedded xtrim font, proper SVG icons and Codip logo.
+- Cursor is never trapped when no peer is connected.
+
 ## Why KVMouse
 
 - **Zero-lag by design** — mouse moves are coalesced to the latest position,
@@ -189,3 +196,10 @@ KVMouse حالا خودش به‌روز می‌شود: هنگام باز شدن�
 
 ### v1.2.0 — In-app updates & Codip UI
 KVMouse now updates itself from GitHub Releases: it checks on startup, shows an update banner, and installs the new version in place with one click — no uninstall/reinstall. A manual "Check for updates" button lives in the About section. The UI was redesigned in Codip style with tidy sections (Quick start, Discovered systems, This device, Settings, About).
+
+
+### نسخه ۱.۴.۰
+
+- موس و کیبورد هر دو سیستم در هر دو جهت کار می‌کنند؛ از لبه هر صفحه که رد شوی، همان سیستم را کنترل می‌کنی (یا کلید F8).
+- پنل دسترسی‌های مک: هر دو دسترسی Accessibility و Input Monitoring درخواست و زنده بررسی می‌شوند و بعد از دادن دسترسی، کپچر بدون بستن برنامه فعال می‌شود.
+- پنجره کوچک‌تر با ظاهر کدیپ، مینیمایز به تری و فونت اکستریم.

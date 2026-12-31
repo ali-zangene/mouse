@@ -11,22 +11,48 @@ use core_graphics::event::{
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 #[cfg(target_os = "macos")]
 use core_graphics::geometry::CGPoint;
-#[cfg(target_os = "macos")]
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc, Mutex, OnceLock,
 };
-#[cfg(target_os = "macos")]
 use tokio::sync::mpsc;
 
 use crate::protocol::{EdgeSide, KvmConfig, WireMessage};
 
 const INJECT_TAG: i64 = 0x5359_4E43;
 
+// Live capture state, surfaced in the permissions panel. A failed
+// CGEventTap must never be silent (that was the v1.3 bug).
+static CAPTURE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static CAPTURE_ERROR: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+
+fn capture_error_slot() -> &'static Mutex<Option<String>> {
+    CAPTURE_ERROR.get_or_init(|| Mutex::new(None))
+}
+pub fn capture_active() -> bool {
+    CAPTURE_ACTIVE.load(Ordering::Relaxed)
+}
+pub fn capture_error() -> Option<String> {
+    capture_error_slot().lock().unwrap().clone()
+}
+pub(crate) fn set_capture_state(active: bool, error: Option<String>) {
+    CAPTURE_ACTIVE.store(active, Ordering::Relaxed);
+    *capture_error_slot().lock().unwrap() = error;
+}
+
 #[cfg(target_os = "macos")]
 #[link(name = "ApplicationServices", kind = "framework")]
 extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
+}
+
+#[cfg(target_os = "macos")]
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    // IOHIDRequestType: 0 = post event, 1 = listen event (Input Monitoring)
+    fn IOHIDCheckAccess(request: u32) -> u32; // 0 granted, 1 denied, 2 unknown
+    fn IOHIDRequestAccess(request: u32) -> bool;
 }
 
 pub fn is_accessibility_granted() -> bool {
@@ -38,13 +64,52 @@ pub fn is_accessibility_granted() -> bool {
     true
 }
 
+pub fn is_input_monitoring_granted() -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        return IOHIDCheckAccess(1) == 0;
+    }
+    #[cfg(not(target_os = "macos"))]
+    true
+}
+
+/// Ask macOS for both permissions (system prompts). Safe to call repeatedly;
+/// already-granted permissions do not prompt again.
+pub fn request_permissions() {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        // Accessibility prompt via kAXTrustedCheckOptionPrompt = true
+        use core_foundation::base::TCFType;
+        use core_foundation::boolean::CFBoolean;
+        use core_foundation::dictionary::CFDictionary;
+        use core_foundation::string::CFString;
+        let key = CFString::new("AXTrustedCheckOptionPrompt");
+        let dict = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::true_value())]);
+        let _ = AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef() as *const _);
+        // Input Monitoring prompt
+        let _ = IOHIDRequestAccess(1);
+    }
+}
+
 pub fn open_accessibility_settings() {
+    open_privacy_settings("Privacy_Accessibility");
+}
+
+pub fn open_input_monitoring_settings() {
+    open_privacy_settings("Privacy_ListenEvent");
+}
+
+fn open_privacy_settings(anchor: &str) {
     #[cfg(target_os = "macos")]
     {
         let _ = std::process::Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+            .arg(format!(
+                "x-apple.systempreferences:com.apple.preference.security?{anchor}"
+            ))
             .spawn();
     }
+    #[cfg(not(target_os = "macos"))]
+    let _ = anchor;
 }
 
 #[cfg(target_os = "macos")]
@@ -125,10 +190,36 @@ pub fn start_controller_hooks(
     screen_h: u32,
     running: Arc<AtomicBool>,
     active_remote: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
     tx: mpsc::UnboundedSender<WireMessage>,
     on_switch: Arc<dyn Fn(bool) + Send + Sync>,
 ) {
     std::thread::spawn(move || {
+      // Retry until the tap is created: granting Accessibility / Input
+      // Monitoring while the app runs must activate capture with no restart.
+      loop {
+        if !running.load(Ordering::Relaxed) {
+            set_capture_state(false, None);
+            return;
+        }
+        let config = config.clone();
+        let running = Arc::clone(&running);
+        let active_remote = Arc::clone(&active_remote);
+        let connected = Arc::clone(&connected);
+        let tx = tx.clone();
+        let on_switch = Arc::clone(&on_switch);
+        // Do not create a tap that silently receives nothing: wait for both
+        // permissions, report exactly what is missing, then auto-activate.
+        if !is_accessibility_granted() || !is_input_monitoring_granted() {
+            let missing = match (is_accessibility_granted(), is_input_monitoring_granted()) {
+                (false, false) => "دسترسی‌های Accessibility و Input Monitoring داده نشده‌اند.",
+                (false, true) => "دسترسی Accessibility داده نشده است.",
+                _ => "دسترسی Input Monitoring داده نشده است.",
+            };
+            set_capture_state(false, Some(missing.to_string()));
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            continue;
+        }
         let remote_x = Arc::new(Mutex::new(0.5_f64));
         let remote_y = Arc::new(Mutex::new(0.5_f64));
         let last_x = Arc::new(Mutex::new((screen_w / 2) as f64));
@@ -247,7 +338,7 @@ pub fn start_controller_hooks(
                     CGEventType::KeyDown | CGEventType::KeyUp => {
                         let code = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE);
                         let is_down = matches!(etype, CGEventType::KeyDown);
-                        if code == 100 && is_down {
+                        if code == 100 && is_down && connected.load(Ordering::Relaxed) {
                             let next = !is_remote;
                             active_remote.store(next, Ordering::Relaxed);
                             (on_switch)(next);
@@ -270,15 +361,41 @@ pub fn start_controller_hooks(
             },
         );
 
-        if let Ok(tap) = tap {
-            unsafe {
-                let source = tap.mach_port.create_runloop_source(0).unwrap();
-                let current_loop = CFRunLoop::get_current();
-                current_loop.add_source(&source, kCFRunLoopCommonModes);
-                tap.enable();
-                CFRunLoop::run_current();
+        match tap {
+            Ok(tap) => {
+                set_capture_state(true, None);
+                unsafe {
+                    match tap.mach_port.create_runloop_source(0) {
+                        Ok(source) => {
+                            let current_loop = CFRunLoop::get_current();
+                            current_loop.add_source(&source, kCFRunLoopCommonModes);
+                            tap.enable();
+                            CFRunLoop::run_current();
+                        }
+                        Err(_) => set_capture_state(
+                            false,
+                            Some("ساخت منبع رویداد مک ناموفق بود؛ برنامه را دوباره باز کن.".into()),
+                        ),
+                    }
+                }
+                set_capture_state(false, None);
+                return;
+            }
+            Err(_) => {
+                let missing = match (
+                    is_accessibility_granted(),
+                    is_input_monitoring_granted(),
+                ) {
+                    (false, false) => "دسترسی‌های Accessibility و Input Monitoring داده نشده‌اند.",
+                    (false, true) => "دسترسی Accessibility داده نشده است.",
+                    (true, false) => "دسترسی Input Monitoring داده نشده است.",
+                    (true, true) => "کپچر موس و کیبورد مک فعال نشد؛ هر دو دسترسی را خاموش و روشن کن.",
+                };
+                set_capture_state(false, Some(missing.to_string()));
+                std::thread::sleep(std::time::Duration::from_millis(1200));
             }
         }
+      }
     });
 }
 
@@ -346,6 +463,7 @@ pub fn start_controller_hooks(
     _screen_h: u32,
     _running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _active_remote: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _connected: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _tx: tokio::sync::mpsc::UnboundedSender<WireMessage>,
     _on_switch: std::sync::Arc<dyn Fn(bool) + Send + Sync>,
 ) {}

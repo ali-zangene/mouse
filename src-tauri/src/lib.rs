@@ -16,7 +16,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::mpsc;
 
 use crate::clipboard::ClipboardBridge;
-use crate::protocol::{DeviceRole, KvmConfig, KvmRuntimeStatus, OsType, SystemInfo, WireMessage};
+use crate::protocol::{
+    DeviceRole, KvmConfig, KvmRuntimeStatus, OsType, PermissionsStatus, SystemInfo, WireMessage,
+};
 use crate::security::DeviceIdentity;
 
 struct AppRuntime {
@@ -24,6 +26,7 @@ struct AppRuntime {
     role: Arc<Mutex<String>>,
     running: Arc<AtomicBool>,
     active_remote: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
     identity: Arc<DeviceIdentity>,
     status: Arc<Mutex<KvmRuntimeStatus>>,
 }
@@ -35,6 +38,7 @@ impl AppRuntime {
             role: Arc::new(Mutex::new("controller".to_string())),
             running: Arc::new(AtomicBool::new(false)),
             active_remote: Arc::new(AtomicBool::new(false)),
+            connected: Arc::new(AtomicBool::new(false)),
             identity,
             status: Arc::new(Mutex::new(KvmRuntimeStatus {
                 running: false,
@@ -91,6 +95,7 @@ fn get_system_info(state: State<'_, AppRuntime>) -> SystemInfo {
         screen_width: w,
         screen_height: h,
         accessibility_granted: input_macos::is_accessibility_granted(),
+        input_monitoring_granted: input_macos::is_input_monitoring_granted(),
         local_fingerprint: state.identity.fingerprint.clone(),
         trusted_peer_fingerprint: state.identity.trusted_fingerprint(),
     }
@@ -105,6 +110,35 @@ fn reset_trusted_peer(state: State<'_, AppRuntime>) -> Option<String> {
 #[tauri::command]
 fn open_accessibility_settings() {
     input_macos::open_accessibility_settings();
+}
+
+#[tauri::command]
+fn open_input_monitoring_settings() {
+    input_macos::open_input_monitoring_settings();
+}
+
+#[tauri::command]
+fn request_permissions() -> PermissionsStatus {
+    input_macos::request_permissions();
+    get_permissions()
+}
+
+#[tauri::command]
+fn get_permissions() -> PermissionsStatus {
+    PermissionsStatus {
+        os: current_os(),
+        accessibility_granted: input_macos::is_accessibility_granted(),
+        input_monitoring_granted: input_macos::is_input_monitoring_granted(),
+        capture_active: input_macos::capture_active(),
+        capture_error: input_macos::capture_error(),
+    }
+}
+
+#[tauri::command]
+fn hide_to_tray(app: AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
 }
 
 #[tauri::command]
@@ -124,6 +158,7 @@ fn get_kvm_status(state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
 fn stop_kvm(app: AppHandle, state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
     state.running.store(false, Ordering::SeqCst);
     state.active_remote.store(false, Ordering::SeqCst);
+    state.connected.store(false, Ordering::SeqCst);
     let mut st = state.status.lock().unwrap();
     st.running = false;
     st.connected = false;
@@ -151,6 +186,8 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
 
     let running = Arc::clone(&state.running);
     let active_remote = Arc::clone(&state.active_remote);
+    let connected_flag = Arc::clone(&state.connected);
+    connected_flag.store(false, Ordering::SeqCst);
     let identity = Arc::clone(&state.identity);
 
     let (screen_w, screen_h) = primary_screen_size();
@@ -178,7 +215,13 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
 
     let app_handle = app.clone();
     let status_arc = Arc::clone(&state.status);
+    let switch_tx = outbound_tx.clone();
     let on_switch: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |is_remote| {
+        // Tell the other computer too, so BOTH sides show the portal popup
+        // the moment the cursor crosses the edge (TwinDesk-style).
+        let _ = switch_tx.send(WireMessage::ScreenSwitch {
+            target: if is_remote { "remote".into() } else { "local".into() },
+        });
         let mut st = status_arc.lock().unwrap();
         st.active_target = if is_remote { "remote".into() } else { "local".into() };
         st.last_event = if is_remote {
@@ -187,36 +230,45 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
             "کنترل روی این سیستم فعال است".into()
         };
         let _ = app_handle.emit("kvm://status", st.clone());
+        let _ = app_handle.emit(
+            "kvm://portal",
+            serde_json::json!({ "kind": if is_remote { "out" } else { "back" } }),
+        );
     });
 
-    if config.role == DeviceRole::Controller {
-        #[cfg(target_os = "windows")]
-        input_windows::start_controller_hooks(
-            config.clone(),
-            screen_w,
-            screen_h,
-            Arc::clone(&running),
-            Arc::clone(&active_remote),
-            outbound_tx.clone(),
-            Arc::clone(&on_switch),
-        );
+    // True bidirectional: BOTH computers capture local mouse/keyboard and
+    // BOTH apply remote input. Role only picks who dials the TCP connection;
+    // the encrypted wire itself is full-duplex.
+    #[cfg(target_os = "windows")]
+    input_windows::start_controller_hooks(
+        config.clone(),
+        screen_w,
+        screen_h,
+        Arc::clone(&running),
+        Arc::clone(&active_remote),
+        Arc::clone(&connected_flag),
+        outbound_tx.clone(),
+        Arc::clone(&on_switch),
+    );
 
-        #[cfg(target_os = "macos")]
-        input_macos::start_controller_hooks(
-            config.clone(),
-            screen_w,
-            screen_h,
-            Arc::clone(&running),
-            Arc::clone(&active_remote),
-            outbound_tx.clone(),
-            Arc::clone(&on_switch),
-        );
-    }
+    #[cfg(target_os = "macos")]
+    input_macos::start_controller_hooks(
+        config.clone(),
+        screen_w,
+        screen_h,
+        Arc::clone(&running),
+        Arc::clone(&active_remote),
+        Arc::clone(&connected_flag),
+        outbound_tx.clone(),
+        Arc::clone(&on_switch),
+    );
 
     let status_for_net = Arc::clone(&state.status);
+    let connected_for_net = Arc::clone(&connected_flag);
     let app_for_net = app.clone();
     let status_cb: network::StatusCallback =
         Arc::new(move |connected, encrypted, latency_us, peer_fp, msg| {
+            connected_for_net.store(connected, Ordering::SeqCst);
             let mut st = status_for_net.lock().unwrap();
             st.connected = connected;
             st.encrypted = encrypted;
@@ -228,6 +280,9 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
             let _ = app_for_net.emit("kvm://status", st.clone());
         });
 
+    let app_for_portal = app.clone();
+    let status_for_portal = Arc::clone(&state.status);
+    let active_for_portal = Arc::clone(&active_remote);
     let cfg_clone = config.clone();
     let cb_clone = Arc::clone(&clipboard);
     let tx_clone = outbound_tx.clone();
@@ -276,12 +331,37 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
             }
             for msg in network::coalesce(batch) {
                 match &msg {
+                    WireMessage::ScreenSwitch { target } => {
+                        // Peer crossed onto this computer (remote) or took its
+                        // cursor back (local). Either way this side is not the
+                        // one controlling right now; its own mouse can still
+                        // grab control by crossing its edge (bidirectional).
+                        let is_remote = target == "remote";
+                        active_for_portal.store(false, Ordering::SeqCst);
+                        {
+                            let mut st = status_for_portal.lock().unwrap();
+                            st.active_target =
+                                if is_remote { "remote".into() } else { "local".into() };
+                            st.last_event = if is_remote {
+                                "موس و کیبورد سیستم دیگر روی این سیستم فعال شد".into()
+                            } else {
+                                "کنترل به سیستم دیگر برگشت".into()
+                            };
+                            let _ = app_for_portal.emit("kvm://status", st.clone());
+                        }
+                        let _ = app_for_portal.emit(
+                            "kvm://portal",
+                            serde_json::json!({
+                                "kind": if is_remote { "in" } else { "peer-back" }
+                            }),
+                        );
+                    }
                     WireMessage::ClipboardSynced { text } => {
                         if cfg_clone.sync_clipboard {
                             cb_clone.apply_remote(text);
                         }
                     }
-                    _ if cfg_clone.role == DeviceRole::Receiver => {
+                    _ => {
                         #[cfg(target_os = "windows")]
                         input_windows::apply_remote_input(
                             &msg,
@@ -297,7 +377,6 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
                             cfg_clone.map_cmd_to_ctrl,
                         );
                     }
-                    _ => {}
                 }
             }
         }
@@ -355,6 +434,58 @@ pub fn run() {
 
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.set_title("KVMouse — ارتباط مستقیم و رمزگذاری‌شده");
+                // Closing the window minimizes to tray; sharing keeps running.
+                let win_clone = win.clone();
+                win.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        let _ = win_clone.hide();
+                    }
+                });
+            }
+            // Tray / menu-bar icon: show window or quit for real.
+            {
+                use tauri::menu::{Menu, MenuItem};
+                use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+                let show = MenuItem::with_id(app, "show", "نمایش KVMouse", true, None::<&str>)?;
+                let quit = MenuItem::with_id(app, "quit", "خروج", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&show, &quit])?;
+                let mut tray = TrayIconBuilder::with_id("main-tray")
+                    .tooltip("KVMouse · Codip")
+                    .menu(&menu)
+                    .show_menu_on_left_click(false)
+                    .on_menu_event(|app, event| match event.id.as_ref() {
+                        "show" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        "quit" => app.exit(0),
+                        _ => {}
+                    })
+                    .on_tray_icon_event(|tray, event| {
+                        if let TrayIconEvent::Click {
+                            button: MouseButton::Left,
+                            button_state: MouseButtonState::Up,
+                            ..
+                        } = event
+                        {
+                            let app = tray.app_handle();
+                            if let Some(win) = app.get_webview_window("main") {
+                                if win.is_visible().unwrap_or(false) {
+                                    let _ = win.hide();
+                                } else {
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        }
+                    });
+                if let Some(icon) = app.default_window_icon() {
+                    tray = tray.icon(icon.clone());
+                }
+                let _ = tray.build(app)?;
             }
             Ok(())
         })
@@ -362,6 +493,10 @@ pub fn run() {
             get_system_info,
             reset_trusted_peer,
             open_accessibility_settings,
+            open_input_monitoring_settings,
+            request_permissions,
+            get_permissions,
+            hide_to_tray,
             get_kvm_status,
             get_peers,
             start_kvm,
