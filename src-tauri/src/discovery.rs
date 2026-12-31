@@ -16,7 +16,7 @@ use tokio::net::UdpSocket;
 pub const DISCOVERY_PORT: u16 = 8766;
 const MAGIC: &str = "KVMOUSE1";
 const ANNOUNCE_EVERY: Duration = Duration::from_secs(1);
-const PEER_TTL: Duration = Duration::from_secs(4);
+const PEER_TTL: Duration = Duration::from_secs(12); // tolerate dropped broadcasts; 4s made peers flap in/out
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]

@@ -56,6 +56,10 @@ extern "C" {
 }
 
 pub fn is_accessibility_granted() -> bool {
+    // Ground truth first: if the event tap is live, capture works even when
+    // TCC checks disagree (unsigned/ad-hoc builds get a new identity each
+    // update, so macOS may report a stale grant as missing).
+    if capture_active() { return true; }
     #[cfg(target_os = "macos")]
     unsafe {
         return AXIsProcessTrusted();
@@ -65,6 +69,7 @@ pub fn is_accessibility_granted() -> bool {
 }
 
 pub fn is_input_monitoring_granted() -> bool {
+    if capture_active() { return true; }
     #[cfg(target_os = "macos")]
     unsafe {
         return IOHIDCheckAccess(1) == 0;
@@ -208,18 +213,8 @@ pub fn start_controller_hooks(
         let connected = Arc::clone(&connected);
         let tx = tx.clone();
         let on_switch = Arc::clone(&on_switch);
-        // Do not create a tap that silently receives nothing: wait for both
-        // permissions, report exactly what is missing, then auto-activate.
-        if !is_accessibility_granted() || !is_input_monitoring_granted() {
-            let missing = match (is_accessibility_granted(), is_input_monitoring_granted()) {
-                (false, false) => "دسترسی‌های Accessibility و Input Monitoring داده نشده‌اند.",
-                (false, true) => "دسترسی Accessibility داده نشده است.",
-                _ => "دسترسی Input Monitoring داده نشده است.",
-            };
-            set_capture_state(false, Some(missing.to_string()));
-            std::thread::sleep(std::time::Duration::from_millis(1200));
-            continue;
-        }
+        // Always attempt the tap: it is the ground truth. TCC checks on
+        // unsigned builds can say 'denied' while capture actually works.
         let remote_x = Arc::new(Mutex::new(0.5_f64));
         let remote_y = Arc::new(Mutex::new(0.5_f64));
         let last_x = Arc::new(Mutex::new((screen_w / 2) as f64));
@@ -260,7 +255,7 @@ pub fn start_controller_hooks(
                                 EdgeSide::Top => pt.y <= 2.0,
                                 EdgeSide::Bottom => pt.y >= (screen_h as f64 - 2.0),
                             };
-                            if crossed {
+                            if crossed && connected.load(Ordering::Relaxed) {
                                 let (rx, ry) = match config.secondary_edge {
                                     EdgeSide::Right => (0.02, (pt.y / screen_h.max(1) as f64).clamp(0.0, 1.0)),
                                     EdgeSide::Left => (0.98, (pt.y / screen_h.max(1) as f64).clamp(0.0, 1.0)),
@@ -389,7 +384,7 @@ pub fn start_controller_hooks(
                     (false, false) => "دسترسی‌های Accessibility و Input Monitoring داده نشده‌اند.",
                     (false, true) => "دسترسی Accessibility داده نشده است.",
                     (true, false) => "دسترسی Input Monitoring داده نشده است.",
-                    (true, true) => "کپچر موس و کیبورد مک فعال نشد؛ هر دو دسترسی را خاموش و روشن کن.",
+                    (true, true) => "کپچر فعال نشد؛ در تنظیمات مک KVMouse را از هر دو فهرست حذف و دوباره اضافه کن (بعد از آپدیت لازم است).",
                 };
                 set_capture_state(false, Some(missing.to_string()));
                 std::thread::sleep(std::time::Duration::from_millis(1200));

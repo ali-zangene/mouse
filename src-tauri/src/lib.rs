@@ -9,7 +9,7 @@ mod updater;
 
 use display_info::DisplayInfo;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
@@ -24,7 +24,8 @@ use crate::security::DeviceIdentity;
 struct AppRuntime {
     peers: discovery::PeerMap,
     role: Arc<Mutex<String>>,
-    running: Arc<AtomicBool>,
+    generation: Arc<AtomicU64>,
+    hook_running: Mutex<Option<Arc<AtomicBool>>>,
     active_remote: Arc<AtomicBool>,
     connected: Arc<AtomicBool>,
     identity: Arc<DeviceIdentity>,
@@ -36,7 +37,8 @@ impl AppRuntime {
         Self {
             peers: Arc::new(Mutex::new(std::collections::HashMap::new())),
             role: Arc::new(Mutex::new("controller".to_string())),
-            running: Arc::new(AtomicBool::new(false)),
+            generation: Arc::new(AtomicU64::new(0)),
+            hook_running: Mutex::new(None),
             active_remote: Arc::new(AtomicBool::new(false)),
             connected: Arc::new(AtomicBool::new(false)),
             identity,
@@ -156,7 +158,10 @@ fn get_kvm_status(state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
 
 #[tauri::command]
 fn stop_kvm(app: AppHandle, state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
-    state.running.store(false, Ordering::SeqCst);
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    if let Some(old) = state.hook_running.lock().unwrap().take() {
+        old.store(false, Ordering::SeqCst);
+    }
     state.active_remote.store(false, Ordering::SeqCst);
     state.connected.store(false, Ordering::SeqCst);
     let mut st = state.status.lock().unwrap();
@@ -180,11 +185,15 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
         DeviceRole::Controller => "controller".to_string(),
         DeviceRole::Receiver => "receiver".to_string(),
     };
-    state.running.store(false, Ordering::SeqCst);
-    state.running.store(true, Ordering::SeqCst);
+    // New session generation: every task/hook from the previous session
+    // sees itself as dead and exits instead of fighting the new session.
+    let mine = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
+    let session = network::Session::new(Arc::clone(&state.generation), mine);
+    let running = Arc::new(AtomicBool::new(true));
+    if let Some(old) = state.hook_running.lock().unwrap().replace(Arc::clone(&running)) {
+        old.store(false, Ordering::SeqCst);
+    }
     state.active_remote.store(false, Ordering::SeqCst);
-
-    let running = Arc::clone(&state.running);
     let active_remote = Arc::clone(&state.active_remote);
     let connected_flag = Arc::clone(&state.connected);
     connected_flag.store(false, Ordering::SeqCst);
@@ -288,10 +297,12 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
     let tx_clone = outbound_tx.clone();
     let run_clone = Arc::clone(&running);
 
+    let session_for_net = session.clone();
     tauri::async_runtime::spawn(async move {
+        let session = session_for_net;
         cb_clone.spawn_watcher(Arc::clone(&run_clone), cfg_clone.sync_clipboard, tx_clone);
 
-        let net_run = Arc::clone(&run_clone);
+        let net_run = session.clone();
         let net_cfg = cfg_clone.clone();
         let net_id = Arc::clone(&identity);
         tokio::spawn(async move {

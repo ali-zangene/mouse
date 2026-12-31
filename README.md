@@ -11,6 +11,17 @@ Windows ↔ macOS are all supported.
 Built with **Rust + Tauri v2**, so the app is small, native and fast on both
 platforms.
 
+## What's new in 1.5.0
+
+- Fixed connected/disconnected flapping: session generations kill stale
+  network tasks on restart instead of letting them fight the new session.
+- Deterministic auto-connect: the same side always dials, so Mac→Windows
+  and Windows→Mac behave identically; no click needed when a peer appears.
+- macOS permissions: the event tap itself is the ground truth, so granted
+  permissions are recognized even when TCC checks disagree on unsigned builds.
+- Codip component system UI: consistent native-feel controls, correct
+  icon/text sizing, and an at-a-glance status strip.
+
 ## What's new in 1.4.0
 
 - True bidirectional mouse + keyboard: both computers capture and apply input; cross either edge (or press F8) to switch control.

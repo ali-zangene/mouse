@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::{
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -23,6 +23,20 @@ const MAX_FAILED_ATTEMPTS: u32 = 3;
 const BAN_DURATION: Duration = Duration::from_secs(30);
 
 pub type StatusCallback = Arc<dyn Fn(bool, bool, Option<u64>, Option<String>, String) + Send + Sync>;
+
+/// Session generation token. Every start/stop bumps the shared counter, so
+/// tasks from a previous session can never resurrect when a new session
+/// starts — that resurrection (old server + old client fighting the new
+/// ones over port 8765) was the connected/disconnected flapping.
+#[derive(Clone)]
+pub struct Session {
+    generation: Arc<AtomicU64>,
+    mine: u64,
+}
+impl Session {
+    pub fn new(generation: Arc<AtomicU64>, mine: u64) -> Self { Self { generation, mine } }
+    pub fn alive(&self) -> bool { self.generation.load(Ordering::SeqCst) == self.mine }
+}
 
 /// Detects local Wi-Fi/LAN IP purely from OS network interfaces — zero internet packets sent.
 pub fn detect_local_wifi_ip() -> String {
@@ -154,7 +168,7 @@ async fn pump_encrypted_stream(
     stream: TcpStream,
     channel: EncryptedChannel,
     peer_fp: String,
-    running: Arc<AtomicBool>,
+    session: Session,
     outbound_rx: &mut mpsc::UnboundedReceiver<WireMessage>,
     inbound_tx: &mpsc::UnboundedSender<WireMessage>,
     on_status: &StatusCallback,
@@ -229,7 +243,7 @@ async fn pump_encrypted_stream(
     let mut batch: Vec<WireMessage> = Vec::with_capacity(64);
     let mut wire: Vec<u8> = Vec::with_capacity(4096);
 
-    'writer: while running.load(Ordering::Relaxed) {
+    'writer: while session.alive() {
         batch.clear();
         tokio::select! {
             _ = ping_interval.tick() => {
@@ -279,7 +293,7 @@ async fn pump_encrypted_stream(
 pub async fn run_direct_lan_server(
     config: KvmConfig,
     identity: Arc<DeviceIdentity>,
-    running: Arc<AtomicBool>,
+    session: Session,
     mut outbound_rx: mpsc::UnboundedReceiver<WireMessage>,
     inbound_tx: mpsc::UnboundedSender<WireMessage>,
     on_status: StatusCallback,
@@ -302,7 +316,7 @@ pub async fn run_direct_lan_server(
         format!("در انتظار سیستم دوم روی پورت محلی {} (کاملاً آفلاین)", config.lan_port),
     );
 
-    while running.load(Ordering::Relaxed) {
+    while session.alive() {
         let accept_res = tokio::time::timeout(Duration::from_millis(500), listener.accept()).await;
         let Ok(Ok((mut stream, addr))) = accept_res else {
             continue;
@@ -420,13 +434,13 @@ pub async fn run_direct_lan_server(
                     stream,
                     channel,
                     peer_fp,
-                    Arc::clone(&running),
+                    session.clone(),
                     &mut outbound_rx,
                     &inbound_tx,
                     &on_status,
                 )
                 .await;
-                if running.load(Ordering::Relaxed) {
+                if session.alive() {
                     on_status(false, false, None, None, "ارتباط قطع شد — منتظر اتصال مجدد...".to_string());
                 }
             }
@@ -446,7 +460,7 @@ pub async fn run_direct_lan_server(
 pub async fn run_direct_lan_client(
     config: KvmConfig,
     identity: Arc<DeviceIdentity>,
-    running: Arc<AtomicBool>,
+    session: Session,
     mut outbound_rx: mpsc::UnboundedReceiver<WireMessage>,
     inbound_tx: mpsc::UnboundedSender<WireMessage>,
     on_status: StatusCallback,
@@ -459,13 +473,22 @@ pub async fn run_direct_lan_client(
         }
     };
 
-    while running.load(Ordering::Relaxed) {
+    let mut connect_failures: u32 = 0;
+    while session.alive() {
         on_status(false, false, None, None, format!("در حال اتصال مستقیم به {target} (بدون اینترنت)..."));
         let conn = tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(&target)).await;
         let Ok(Ok(mut stream)) = conn else {
-            tokio::time::sleep(Duration::from_millis(900)).await;
+            connect_failures += 1;
+            if connect_failures >= 3 {
+                on_status(false, false, None, None,
+                    "سیستم دوم پاسخ نمی‌دهد؛ روی آن سیستم فایروال را برای KVMouse باز کن و شبکه را Private کن.".to_string());
+            }
+            // Backoff so a blocked port does not spin the status UI.
+            let wait = (900u64 << connect_failures.min(3)).min(6000);
+            tokio::time::sleep(Duration::from_millis(wait)).await;
             continue;
         };
+        connect_failures = 0;
 
         let _ = stream.set_nodelay(true);
         let handshake = tokio::time::timeout(HANDSHAKE_TIMEOUT, async {
@@ -560,19 +583,19 @@ pub async fn run_direct_lan_client(
                     stream,
                     channel,
                     peer_fp,
-                    Arc::clone(&running),
+                    session.clone(),
                     &mut outbound_rx,
                     &inbound_tx,
                     &on_status,
                 )
                 .await;
-                if running.load(Ordering::Relaxed) {
+                if session.alive() {
                     on_status(false, false, None, None, "ارتباط قطع شد، تلاش مجدد...".to_string());
                 }
             }
             Ok(Err(reason)) => {
                 on_status(false, false, None, None, format!("خطای امنیتی: {reason}"));
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(Duration::from_secs(4)).await;
             }
             Err(_) => {
                 on_status(false, false, None, None, "زمان Handshake به پایان رسید".to_string());
@@ -615,6 +638,56 @@ mod tests {
         assert_eq!(out.len(), 3);
         assert!(matches!(out[0], WireMessage::MouseMove { x, .. } if (x - 0.9).abs() < 1e-9));
         assert!(matches!(out[1], WireMessage::MouseClick { .. }));
+    }
+
+    fn test_config(role: crate::protocol::DeviceRole, port: u16, url: String) -> KvmConfig {
+        KvmConfig { pin: "123456".into(), passphrase: String::new(), strict_lan_only: false,
+            lock_to_paired_device: false, role, local_os: crate::protocol::OsType::Windows,
+            remote_os: crate::protocol::OsType::Mac, secondary_edge: crate::protocol::EdgeSide::Right,
+            map_cmd_to_ctrl: true, sync_clipboard: false, sensitivity: 1.0, lan_port: port,
+            server_url: url, use_local_lan: true }
+    }
+
+    /// Simulated two computers on loopback: handshake, encrypted message in
+    /// BOTH directions, then a restart (generation bump) must kill the old
+    /// session instead of flapping against the new one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_node_handshake_bidirectional_and_restart() {
+        use crate::protocol::DeviceRole;
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = probe.local_addr().unwrap().port();
+        drop(probe);
+        let dir = std::env::temp_dir().join(format!("kvmouse-test-{}", std::process::id()));
+        let id_a = Arc::new(DeviceIdentity::load_or_create(dir.join("a")));
+        let id_b = Arc::new(DeviceIdentity::load_or_create(dir.join("b")));
+        let generation = Arc::new(AtomicU64::new(1));
+        let session = Session::new(Arc::clone(&generation), 1);
+        let (a_out_tx, a_out_rx) = mpsc::unbounded_channel();
+        let (a_in_tx, mut a_in_rx) = mpsc::unbounded_channel();
+        let (b_out_tx, b_out_rx) = mpsc::unbounded_channel();
+        let (b_in_tx, mut b_in_rx) = mpsc::unbounded_channel();
+        let status: StatusCallback = Arc::new(|_, _, _, _, _| {});
+        let server = tokio::spawn(run_direct_lan_server(
+            test_config(DeviceRole::Controller, port, String::new()),
+            id_a, session.clone(), a_out_rx, a_in_tx, Arc::clone(&status)));
+        let client = tokio::spawn(run_direct_lan_client(
+            test_config(DeviceRole::Receiver, port, format!("127.0.0.1:{port}")),
+            id_b, session.clone(), b_out_rx, b_in_tx, status));
+        // B -> A
+        b_out_tx.send(WireMessage::MouseMove { x: 0.25, y: 0.75 }).unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(10), a_in_rx.recv()).await
+            .expect("A receives").expect("channel open");
+        assert!(matches!(got, WireMessage::MouseMove { x, .. } if (x - 0.25).abs() < 0.01));
+        // A -> B
+        a_out_tx.send(WireMessage::KeyEvent { key: "a".into(), action: "down".into(), source_os: "windows".into() }).unwrap();
+        let got = tokio::time::timeout(Duration::from_secs(10), b_in_rx.recv()).await
+            .expect("B receives").expect("channel open");
+        assert!(matches!(got, WireMessage::KeyEvent { ref key, .. } if key == "a"));
+        // Restart: bump generation; old tasks must exit, not flap.
+        generation.store(2, Ordering::SeqCst);
+        tokio::time::timeout(Duration::from_secs(10), server).await.expect("server exits").unwrap();
+        tokio::time::timeout(Duration::from_secs(10), client).await.expect("client exits").unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
