@@ -120,9 +120,39 @@ impl BruteForceGuard {
     }
 }
 
+/// Collapses a burst of queued messages for the wire: consecutive mouse moves
+/// keep only the newest position (older ones are already stale — sending them
+/// is exactly what makes the remote cursor trail behind), and consecutive
+/// scrolls are summed. Order relative to clicks/keys is preserved: the latest
+/// move before a click is still sent before that click.
+pub fn coalesce(msgs: Vec<WireMessage>) -> Vec<WireMessage> {
+    let mut out: Vec<WireMessage> = Vec::with_capacity(msgs.len());
+    for msg in msgs {
+        match msg {
+            WireMessage::MouseMove { .. } => {
+                if let Some(WireMessage::MouseMove { .. }) = out.last() {
+                    *out.last_mut().unwrap() = msg;
+                } else {
+                    out.push(msg);
+                }
+            }
+            WireMessage::MouseScroll { dx, dy } => {
+                if let Some(WireMessage::MouseScroll { dx: pdx, dy: pdy }) = out.last_mut() {
+                    *pdx = pdx.saturating_add(dx);
+                    *pdy = pdy.saturating_add(dy);
+                } else {
+                    out.push(WireMessage::MouseScroll { dx, dy });
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 async fn pump_encrypted_stream(
     stream: TcpStream,
-    mut channel: EncryptedChannel,
+    channel: EncryptedChannel,
     peer_fp: String,
     running: Arc<AtomicBool>,
     outbound_rx: &mut mpsc::UnboundedReceiver<WireMessage>,
@@ -131,7 +161,7 @@ async fn pump_encrypted_stream(
 ) {
     let _ = stream.set_nodelay(true);
     let (mut reader, mut writer) = stream.into_split();
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(2));
+    let (mut tx_channel, mut rx_channel) = channel.split();
 
     on_status(
         true,
@@ -141,76 +171,106 @@ async fn pump_encrypted_stream(
         "اتصال رمزگذاری‌شده برقرار شد (ChaCha20-Poly1305)".to_string(),
     );
 
-    while running.load(Ordering::Relaxed) {
-        tokio::select! {
-            _ = ping_interval.tick() => {
-                let ping = WireMessage::PingRequest { client_time: now_micros() };
-                let bin = ping.encode_binary();
-                if let Ok(sealed) = channel.seal(&bin) {
-                    if send_raw_frame(&mut writer, &sealed).await.is_err() {
-                        break;
-                    }
+    // Dedicated reader task: a frame read is never cancelled mid-way (the old
+    // select! loop could drop half-read frames when an outbound move won).
+    let inbound_for_reader = inbound_tx.clone();
+    let status_for_reader = Arc::clone(on_status);
+    let peer_for_reader = peer_fp.clone();
+    let (pong_tx, mut pong_rx) = mpsc::unbounded_channel::<WireMessage>();
+    let reader_task = tokio::spawn(async move {
+        loop {
+            let sealed = match recv_raw_frame(&mut reader).await {
+                Ok(f) => f,
+                Err(_) => break,
+            };
+            let plain = match rx_channel.open(&sealed) {
+                Ok(p) => p,
+                Err(_) => {
+                    status_for_reader(
+                        false,
+                        false,
+                        None,
+                        None,
+                        "هشدار امنیتی: بسته دستکاری‌شده یا تکراری مسدود و ارتباط قطع شد".to_string(),
+                    );
+                    break;
                 }
-            }
-            maybe_out = outbound_rx.recv() => {
-                match maybe_out {
-                    Some(msg) => {
-                        let bin = msg.encode_binary();
-                        match channel.seal(&bin) {
-                            Ok(sealed) => {
-                                if send_raw_frame(&mut writer, &sealed).await.is_err() {
-                                    break;
-                                }
-                            }
-                            Err(_) => break,
-                        }
+            };
+            if let Some(msg) = WireMessage::decode_binary(&plain) {
+                match msg {
+                    WireMessage::PingRequest { client_time } => {
+                        let _ = pong_tx.send(WireMessage::PingResponse { client_time });
                     }
-                    None => break,
-                }
-            }
-            frame_res = recv_raw_frame(&mut reader) => {
-                match frame_res {
-                    Ok(sealed) => {
-                        let Ok(plain) = channel.open(&sealed) else {
-                            // Tampered or replayed packet — immediately sever connection
-                            on_status(
-                                false,
-                                false,
-                                None,
-                                None,
-                                "هشدار امنیتی: بسته دستکاری‌شده یا تکراری مسدود و ارتباط قطع شد".to_string(),
-                            );
+                    WireMessage::PingResponse { client_time } => {
+                        let rtt_us = now_micros().saturating_sub(client_time).max(1);
+                        status_for_reader(
+                            true,
+                            true,
+                            Some(rtt_us),
+                            Some(peer_for_reader.clone()),
+                            "متصل · رمزگذاری کامل".to_string(),
+                        );
+                    }
+                    other => {
+                        if inbound_for_reader.send(other).is_err() {
                             break;
-                        };
-                        if let Some(msg) = WireMessage::decode_binary(&plain) {
-                            match msg {
-                                WireMessage::PingRequest { client_time } => {
-                                    let pong = WireMessage::PingResponse { client_time };
-                                    if let Ok(s) = channel.seal(&pong.encode_binary()) {
-                                        let _ = send_raw_frame(&mut writer, &s).await;
-                                    }
-                                }
-                                WireMessage::PingResponse { client_time } => {
-                                    let rtt_us = now_micros().saturating_sub(client_time).max(1);
-                                    on_status(
-                                        true,
-                                        true,
-                                        Some(rtt_us),
-                                        Some(peer_fp.clone()),
-                                        "متصل · رمزگذاری کامل".to_string(),
-                                    );
-                                }
-                                other => {
-                                    let _ = inbound_tx.send(other);
-                                }
-                            }
                         }
                     }
-                    Err(_) => break,
                 }
             }
         }
+    });
+
+    // Writer: drains everything already queued, coalesces stale mouse moves,
+    // and writes the whole batch in one syscall — no per-move flush, no queue
+    // of outdated positions for the cursor to replay.
+    let mut ping_interval = tokio::time::interval(Duration::from_secs(2));
+    ping_interval.tick().await; // skip the immediate first tick
+    let mut batch: Vec<WireMessage> = Vec::with_capacity(64);
+    let mut wire: Vec<u8> = Vec::with_capacity(4096);
+
+    'writer: while running.load(Ordering::Relaxed) {
+        batch.clear();
+        tokio::select! {
+            _ = ping_interval.tick() => {
+                batch.push(WireMessage::PingRequest { client_time: now_micros() });
+            }
+            maybe = outbound_rx.recv() => {
+                match maybe {
+                    Some(msg) => batch.push(msg),
+                    None => break 'writer,
+                }
+            }
+            maybe_pong = pong_rx.recv() => {
+                match maybe_pong {
+                    Some(msg) => batch.push(msg),
+                    None => break 'writer, // reader died: connection is gone
+                }
+            }
+        }
+        while let Ok(msg) = outbound_rx.try_recv() {
+            batch.push(msg);
+        }
+        while let Ok(msg) = pong_rx.try_recv() {
+            batch.push(msg);
+        }
+
+        wire.clear();
+        for msg in coalesce(std::mem::take(&mut batch)) {
+            let bin = msg.encode_binary();
+            match tx_channel.seal(&bin) {
+                Ok(sealed) => {
+                    wire.extend_from_slice(&(sealed.len() as u32).to_be_bytes());
+                    wire.extend_from_slice(&sealed);
+                }
+                Err(_) => break 'writer,
+            }
+        }
+        if writer.write_all(&wire).await.is_err() {
+            break 'writer;
+        }
     }
+    reader_task.abort();
 }
 
 /// Runs the direct LAN-only Controller TCP server.
@@ -519,5 +579,53 @@ pub async fn run_direct_lan_client(
             }
         }
         tokio::time::sleep(Duration::from_millis(800)).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn coalesce_keeps_only_latest_move() {
+        let msgs = vec![
+            WireMessage::MouseMove { x: 0.1, y: 0.1 },
+            WireMessage::MouseMove { x: 0.2, y: 0.2 },
+            WireMessage::MouseMove { x: 0.3, y: 0.3 },
+        ];
+        let out = coalesce(msgs);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], WireMessage::MouseMove { x, .. } if (x - 0.3).abs() < 1e-9));
+    }
+
+    #[test]
+    fn coalesce_preserves_move_before_click() {
+        let msgs = vec![
+            WireMessage::MouseMove { x: 0.1, y: 0.1 },
+            WireMessage::MouseMove { x: 0.9, y: 0.9 },
+            WireMessage::MouseClick {
+                button: "left".into(),
+                action: "down".into(),
+                x: 0.9,
+                y: 0.9,
+            },
+            WireMessage::MouseMove { x: 0.5, y: 0.5 },
+        ];
+        let out = coalesce(msgs);
+        assert_eq!(out.len(), 3);
+        assert!(matches!(out[0], WireMessage::MouseMove { x, .. } if (x - 0.9).abs() < 1e-9));
+        assert!(matches!(out[1], WireMessage::MouseClick { .. }));
+    }
+
+    #[test]
+    fn coalesce_sums_scrolls() {
+        let msgs = vec![
+            WireMessage::MouseScroll { dx: 0, dy: 1 },
+            WireMessage::MouseScroll { dx: 0, dy: 2 },
+            WireMessage::MouseScroll { dx: 1, dy: -1 },
+        ];
+        let out = coalesce(msgs);
+        assert_eq!(out.len(), 1);
+        assert!(matches!(out[0], WireMessage::MouseScroll { dx: 1, dy: 2 }));
     }
 }

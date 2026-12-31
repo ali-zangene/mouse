@@ -246,7 +246,17 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
         });
 
         while run_clone.load(Ordering::Relaxed) {
-            if let Some(msg) = inbound_rx.recv().await {
+            // Drain everything queued and coalesce: applying a backlog of stale
+            // mouse positions one by one is what makes the cursor feel laggy.
+            let mut batch = Vec::with_capacity(64);
+            match inbound_rx.recv().await {
+                Some(msg) => batch.push(msg),
+                None => break,
+            }
+            while let Ok(msg) = inbound_rx.try_recv() {
+                batch.push(msg);
+            }
+            for msg in network::coalesce(batch) {
                 match &msg {
                     WireMessage::ClipboardSynced { text } => {
                         if cfg_clone.sync_clipboard {
@@ -271,8 +281,6 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
                     }
                     _ => {}
                 }
-            } else {
-                break;
             }
         }
     });

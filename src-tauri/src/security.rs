@@ -241,41 +241,34 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     a.ct_eq(b).into()
 }
 
-pub struct EncryptedChannel {
-    tx_cipher: ChaCha20Poly1305,
-    rx_cipher: ChaCha20Poly1305,
-    tx_seq: u64,
-    rx_seq: u64,
+fn make_nonce(seq: u64) -> Nonce {
+    let mut n = [0u8; 12];
+    n[4..12].copy_from_slice(&seq.to_be_bytes());
+    *Nonce::from_slice(&n)
 }
 
-impl EncryptedChannel {
-    pub fn new(keys: &DerivedKeys) -> Self {
-        Self {
-            tx_cipher: ChaCha20Poly1305::new((&keys.tx_key).into()),
-            rx_cipher: ChaCha20Poly1305::new((&keys.rx_key).into()),
-            tx_seq: 1,
-            rx_seq: 0,
-        }
-    }
+/// Sending half. Split from the receiving half so the network layer can run a
+/// dedicated reader task and a dedicated writer task concurrently — the old
+/// single `select!` loop could cancel a half-read frame whenever an outbound
+/// mouse move won the race, corrupting the stream and adding lag.
+pub struct TxChannel {
+    cipher: ChaCha20Poly1305,
+    seq: u64,
+}
 
-    fn make_nonce(seq: u64) -> Nonce {
-        let mut n = [0u8; 12];
-        n[4..12].copy_from_slice(&seq.to_be_bytes());
-        *Nonce::from_slice(&n)
-    }
-
+impl TxChannel {
     /// Encrypts plaintext with ChaCha20-Poly1305 and strictly monotonic sequence AAD.
     /// Frame layout: [seq: u64 BE][ciphertext + 16-byte Poly1305 tag]
     pub fn seal(&mut self, plaintext: &[u8]) -> Result<Vec<u8>, String> {
-        let seq = self.tx_seq;
-        self.tx_seq = self
-            .tx_seq
+        let seq = self.seq;
+        self.seq = self
+            .seq
             .checked_add(1)
             .ok_or_else(|| "Session sequence exhausted, reconnect required".to_string())?;
-        let nonce = Self::make_nonce(seq);
+        let nonce = make_nonce(seq);
         let aad = seq.to_be_bytes();
         let ct = self
-            .tx_cipher
+            .cipher
             .encrypt(&nonce, Payload { msg: plaintext, aad: &aad })
             .map_err(|_| "Encryption failure".to_string())?;
 
@@ -284,7 +277,15 @@ impl EncryptedChannel {
         frame.extend_from_slice(&ct);
         Ok(frame)
     }
+}
 
+/// Receiving half; see `TxChannel`.
+pub struct RxChannel {
+    cipher: ChaCha20Poly1305,
+    seq: u64,
+}
+
+impl RxChannel {
     /// Verifies Poly1305 integrity tag and strict monotonic sequence counter (anti-replay).
     pub fn open(&mut self, frame: &[u8]) -> Result<Vec<u8>, String> {
         if frame.len() < 8 + 16 {
@@ -293,15 +294,39 @@ impl EncryptedChannel {
         let mut seq_bytes = [0u8; 8];
         seq_bytes.copy_from_slice(&frame[0..8]);
         let seq = u64::from_be_bytes(seq_bytes);
-        if seq <= self.rx_seq {
+        if seq <= self.seq {
             return Err("Replay attack detected — packet dropped".to_string());
         }
-        let nonce = Self::make_nonce(seq);
+        let nonce = make_nonce(seq);
         let pt = self
-            .rx_cipher
+            .cipher
             .decrypt(&nonce, Payload { msg: &frame[8..], aad: &seq_bytes })
             .map_err(|_| "Authentication tag verification failed".to_string())?;
-        self.rx_seq = seq;
+        self.seq = seq;
         Ok(pt)
+    }
+}
+
+pub struct EncryptedChannel {
+    tx: TxChannel,
+    rx: RxChannel,
+}
+
+impl EncryptedChannel {
+    pub fn new(keys: &DerivedKeys) -> Self {
+        Self {
+            tx: TxChannel {
+                cipher: ChaCha20Poly1305::new((&keys.tx_key).into()),
+                seq: 1,
+            },
+            rx: RxChannel {
+                cipher: ChaCha20Poly1305::new((&keys.rx_key).into()),
+                seq: 0,
+            },
+        }
+    }
+
+    pub fn split(self) -> (TxChannel, RxChannel) {
+        (self.tx, self.rx)
     }
 }

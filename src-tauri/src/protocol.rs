@@ -270,3 +270,57 @@ pub struct KvmRuntimeStatus {
     pub peer_fingerprint: Option<String>,
     pub last_event: String,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mouse_move_roundtrip_is_9_bytes() {
+        let msg = WireMessage::MouseMove { x: 0.25, y: 0.75 };
+        let bin = msg.encode_binary();
+        assert_eq!(bin.len(), 9);
+        match WireMessage::decode_binary(&bin) {
+            Some(WireMessage::MouseMove { x, y }) => {
+                assert!((x - 0.25).abs() < 1e-6);
+                assert!((y - 0.75).abs() < 1e-6);
+            }
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn click_scroll_key_roundtrip() {
+        let click = WireMessage::MouseClick {
+            button: "right".into(),
+            action: "up".into(),
+            x: 0.5,
+            y: 0.5,
+        };
+        assert!(matches!(
+            WireMessage::decode_binary(&click.encode_binary()),
+            Some(WireMessage::MouseClick { .. })
+        ));
+        let scroll = WireMessage::MouseScroll { dx: 0, dy: -3 };
+        match WireMessage::decode_binary(&scroll.encode_binary()) {
+            Some(WireMessage::MouseScroll { dx, dy }) => assert_eq!((dx, dy), (0, -3)),
+            other => panic!("unexpected: {other:?}"),
+        }
+        let key = WireMessage::KeyEvent {
+            key: "Enter".into(),
+            action: "down".into(),
+            source_os: "mac".into(),
+        };
+        match WireMessage::decode_binary(&key.encode_binary()) {
+            Some(WireMessage::KeyEvent { key, .. }) => assert_eq!(key, "Enter"),
+            other => panic!("unexpected: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn garbage_is_rejected() {
+        assert!(WireMessage::decode_binary(&[]).is_none());
+        assert!(WireMessage::decode_binary(&[0xFF, 1, 2, 3]).is_none());
+        assert!(WireMessage::decode_binary(&[0x01, 0, 0]).is_none());
+    }
+}

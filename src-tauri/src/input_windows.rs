@@ -174,6 +174,12 @@ unsafe extern "system" fn mouse_hook_proc(code: i32, wparam: WPARAM, lparam: LPA
                             } else {
                                 let cx = rt.screen_w / 2;
                                 let cy = rt.screen_h / 2;
+                                // SetCursorPos(center) below re-enters this hook with a
+                                // zero delta; swallow it instead of flooding the wire
+                                // with duplicate moves.
+                                if x == cx && y == cy {
+                                    return 1;
+                                }
                                 let dx = (x - LAST_X.load(Ordering::Relaxed)) as f64 * rt.sensitivity;
                                 let dy = (y - LAST_Y.load(Ordering::Relaxed)) as f64 * rt.sensitivity;
                                 let mut rx = *rt.remote_x.lock().unwrap() + dx / rt.screen_w.max(1) as f64;

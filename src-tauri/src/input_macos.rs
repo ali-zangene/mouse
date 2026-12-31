@@ -192,6 +192,12 @@ pub fn start_controller_hooks(
                         } else {
                             let cx = (screen_w / 2) as f64;
                             let cy = (screen_h / 2) as f64;
+                            // CGWarpMouseCursorPosition(center) re-enters this tap
+                            // with a zero delta; swallow it instead of flooding
+                            // the wire with duplicate moves.
+                            if pt.x == cx && pt.y == cy {
+                                return None;
+                            }
                             let dx = (pt.x - *last_x.lock().unwrap()) * config.sensitivity;
                             let dy = (pt.y - *last_y.lock().unwrap()) * config.sensitivity;
                             let mut rx = *remote_x.lock().unwrap() + dx / screen_w.max(1) as f64;
