@@ -1,8 +1,8 @@
 [package]
 name = "synclink-kvm"
-version = "1.0.0"
-description = "Cross-platform Wi-Fi KVM mouse, keyboard and clipboard bridge for Windows and macOS"
-authors = ["SyncLink"]
+version = "1.0.1"
+description = "KVMouse — share one mouse, keyboard and clipboard between two computers over your local network, encrypted and lag-free"
+authors = ["Ali Zangene (Codip)"]
 edition = "2021"
 
 [lib]

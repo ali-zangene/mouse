@@ -300,7 +300,7 @@ pub fn run() {
             app.manage(AppRuntime::new(identity));
 
             if let Some(win) = app.get_webview_window("main") {
-                let _ = win.set_title("SyncLink KVM — ارتباط مستقیم و رمزگذاری‌شده");
+                let _ = win.set_title("KVMouse — ارتباط مستقیم و رمزگذاری‌شده");
             }
             Ok(())
         })
@@ -313,5 +313,5 @@ pub fn run() {
             stop_kvm
         ])
         .run(tauri::generate_context!())
-        .expect("error while running SyncLink KVM");
+        .expect("error while running KVMouse");
 }

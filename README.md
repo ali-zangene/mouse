@@ -1,18 +1,175 @@
-# SyncLink KVM — Offline Zero-Internet Encrypted Desktop App (Rust + Tauri v2)
+# KVMouse 🖱️
 
-Written in **Rust + Tauri v2** for **Windows ↔ Windows**, **macOS ↔ macOS**, and **Windows ↔ macOS**:
-- **Zero Internet Usage**: Uses direct local Wi-Fi/LAN TCP (`TCP_NODELAY`), rejects all public internet IPs (RFC1918/link-local only), zero DNS queries, zero external servers.
-- **Ultra-Low Latency**: Binary compact framing (9 bytes for mouse move) with no JSON/WebSocket overhead on the input hot path.
-- **End-to-End Encrypted & Mutually Locked**:
-  - Ephemeral **X25519** Diffie-Hellman key exchange (Perfect Forward Secrecy)
-  - **Ed25519** device identity keys & automatic **two-device fingerprint pinning** (`trusted_peer.pub`)
-  - **HKDF-SHA256** key derivation bound to Pairing PIN + optional Passphrase + both nonces
-  - **HMAC-SHA256** mutual authentication + constant-time comparisons (`subtle`)
-  - **ChaCha20-Poly1305** AEAD encryption on every mouse, keyboard, and clipboard packet
-  - Strict monotonic **anti-replay sequence numbers** + **single-peer lock** + brute-force IP cooldown (3 failures -> 30s block)
-  - **Zeroize** wipes session keys from RAM on disconnect
+**One mouse, one keyboard, two computers — no lag, no cloud, no cables.**
 
-## Build Installers
-- **Automatic (GitHub Actions)**: Push to GitHub -> Actions -> **Build SyncLink KVM Installers** -> download `.msi`/`.exe` (Windows) and Universal `.dmg` (Mac).
-- **Local Windows**: Run `build_windows_installer.bat`
-- **Local macOS**: Run `chmod +x build_mac_dmg.command && ./build_mac_dmg.command`
+KVMouse shares a single mouse, keyboard and clipboard between two computers on
+your local network. Move the cursor to the edge of one screen and it crosses
+over to the other machine, exactly like a second monitor — except the other
+screen is a whole different computer. Windows ↔ Windows, macOS ↔ macOS and
+Windows ↔ macOS are all supported.
+
+Built with **Rust + Tauri v2**, so the app is small, native and fast on both
+platforms.
+
+## Why KVMouse
+
+- **Zero-lag by design** — mouse moves are coalesced to the latest position,
+  writes are batched into a single syscall, and the input hot path uses a
+  compact binary protocol (9 bytes per mouse move) over TCP with
+  `TCP_NODELAY`. No JSON, no WebSocket, no polling on the hot path.
+- **Fully offline** — direct local Wi-Fi/LAN connection only. Public internet
+  IPs are rejected (RFC1918 / link-local only), there are zero DNS queries
+  and zero external servers. Nothing ever leaves your network.
+- **End-to-end encrypted** — every mouse, keyboard and clipboard packet is
+  encrypted and authenticated (details below).
+- **Clipboard sharing** — copy on one machine, paste on the other.
+- **Edge switching** — pick which screen edge crosses to the other computer.
+
+## How it works
+
+1. Install KVMouse on both computers and connect them to the same local
+   network (Wi-Fi or LAN).
+2. Open the app on both machines and enter the same pairing **PIN**
+   (an optional passphrase can be added for extra security).
+3. Choose the screen edge that leads to the other computer.
+4. Push your cursor through that edge — mouse, keyboard and clipboard now
+   control the other machine. Push back to return.
+
+The first connection pins the other device's identity fingerprint
+(`trusted_peer.pub`), so from then on KVMouse only ever talks to your paired
+machine — a single-peer lock.
+
+## Security
+
+- Ephemeral **X25519** Diffie–Hellman key exchange (perfect forward secrecy)
+- **Ed25519** device identity keys with automatic two-device fingerprint
+  pinning
+- **HKDF-SHA256** key derivation bound to the pairing PIN, optional
+  passphrase and both session nonces
+- **HMAC-SHA256** mutual authentication with constant-time comparison
+- **ChaCha20-Poly1305** AEAD encryption on every input and clipboard packet
+- Strict monotonic anti-replay sequence numbers
+- Brute-force protection: 3 failed attempts → 30s IP cooldown
+- Session keys are wiped from RAM on disconnect (**zeroize**)
+
+## Install
+
+Download the latest build from
+[**Releases**](https://github.com/ali-zangene/mouse/releases):
+
+- **Windows** — `KVMouse_…_x64-setup.exe` (installer) or `KVMouse_…_x64_en-US.msi`
+- **macOS** — `KVMouse_…_universal.dmg` (Intel + Apple Silicon)
+
+> macOS may warn about an unidentified developer on first launch:
+> right-click the app → **Open**, or allow it in
+> **System Settings → Privacy & Security**.
+
+## Build from source
+
+Requirements: Rust (stable), Node.js.
+
+```bash
+npm install
+npm run tauri build
+```
+
+- **GitHub Actions**: every push to `main` builds Windows + macOS installers
+  and publishes them to Releases.
+- **Local Windows**: run `build_windows_installer.bat`
+- **Local macOS**: run `chmod +x build_mac_dmg.command && ./build_mac_dmg.command`
+
+## Roadmap
+
+- [ ] File drag & drop between machines
+- [ ] More than two computers
+- [ ] Linux support
+- [ ] Auto-start on login / tray mode
+
+---
+
+<div dir="rtl" lang="fa">
+
+# KVMouse 🖱️ — یک موس، یک کیبورد، دو سیستم
+
+**بدون لگ، بدون اینترنت، بدون کابل.**
+
+KVMouse موس، کیبورد و کلیپ‌بورد یک سیستم را با سیستم دوم روی شبکه محلی به
+اشتراک می‌گذارد. نشانگر موس را به لبه صفحه می‌برید و وارد سیستم دیگر
+می‌شود؛ دقیقاً مثل مانیتور دوم، با این تفاوت که آن طرف یک کامپیوتر کامل
+دیگر است. ویندوز ↔ ویندوز، مک ↔ مک و ویندوز ↔ مک پشتیبانی می‌شوند.
+
+برنامه با **Rust + Tauri v2** ساخته شده؛ کوچک، نیتیو و سریع روی هر دو
+پلتفرم.
+
+## چرا KVMouse؟
+
+- **بدون لگ** — حرکت‌های موس به آخرین موقعیت فشرده می‌شوند، ارسال‌ها دسته‌ای
+  و در یک مرحله انجام می‌شود و مسیر اصلی ورودی با پروتکل باینری فشرده
+  (فقط ۹ بایت برای هر حرکت موس) روی TCP با `TCP_NODELAY` کار می‌کند.
+- **کاملاً آفلاین** — فقط اتصال مستقیم روی شبکه محلی (Wi-Fi/LAN). آی‌پی‌های
+  عمومی اینترنت رد می‌شوند، هیچ درخواست DNS و هیچ سرور خارجی در کار نیست؛
+  هیچ داده‌ای از شبکه شما بیرون نمی‌رود.
+- **رمزنگاری سرتاسری** — همه بسته‌های موس، کیبورد و کلیپ‌بورد رمزنگاری و
+  احراز هویت می‌شوند.
+- **اشتراک کلیپ‌بورد** — روی یک سیستم کپی کنید، روی دیگری پیست کنید.
+- **جابه‌جایی از لبه صفحه** — خودتان انتخاب می‌کنید کدام لبه صفحه به سیستم
+  دیگر راه داشته باشد.
+
+## روش استفاده
+
+۱. KVMouse را روی هر دو سیستم نصب کنید و هر دو را به یک شبکه محلی وصل کنید.
+۲. برنامه را روی هر دو سیستم باز کنید و **PIN** یکسانی وارد کنید (برای امنیت
+بیشتر می‌توانید رمز عبور هم اضافه کنید).
+۳. لبه صفحه‌ای که به سیستم دیگر می‌رسد را انتخاب کنید.
+۴. نشانگر را از آن لبه رد کنید؛ حالا موس، کیبورد و کلیپ‌بورد سیستم دیگر را
+کنترل می‌کنید. برای برگشت، نشانگر را برگردانید.
+
+در اولین اتصال، اثر انگشت هویتی سیستم مقابل ذخیره می‌شود
+(`trusted_peer.pub`) و از آن به بعد KVMouse فقط با همان سیستم جفت‌شده صحبت
+می‌کند.
+
+## امنیت
+
+- تبادل کلید **X25519** با محرمانگی پیشرو (Perfect Forward Secrecy)
+- کلید هویتی **Ed25519** و قفل شدن روی اثر انگشت سیستم مقابل
+- مشتق‌سازی کلید با **HKDF-SHA256** بر پایه PIN، رمز عبور اختیاری و
+  نانس‌های هر دو طرف
+- احراز هویت دوطرفه با **HMAC-SHA256**
+- رمزنگاری **ChaCha20-Poly1305** روی همه بسته‌های ورودی و کلیپ‌بورد
+- شماره توالی ضد بازپخش (Anti-Replay)
+- محافظت در برابر حدس PIN: سه تلاش ناموفق ← ۳۰ ثانیه مسدودی آی‌پی
+- پاک شدن کلیدهای نشست از حافظه هنگام قطع اتصال
+
+## نصب
+
+آخرین نسخه را از
+[**Releases**](https://github.com/ali-zangene/mouse/releases) دانلود کنید:
+
+- **ویندوز** — فایل `KVMouse_…_x64-setup.exe` یا `KVMouse_…_x64_en-US.msi`
+- **مک** — فایل `KVMouse_…_universal.dmg` (اینتل + اپل سیلیکون)
+
+> در مک ممکن است اولین بار هشدار توسعه‌دهنده ناشناس ببینید: روی برنامه
+> راست‌کلیک کنید و **Open** را بزنید، یا از
+> **System Settings → Privacy & Security** اجازه بدهید.
+
+## ساخت از سورس
+
+پیش‌نیاز: Rust و Node.js.
+
+```bash
+npm install
+npm run tauri build
+```
+
+## نقشه راه
+
+- [ ] کشیدن و رها کردن فایل بین دو سیستم
+- [ ] پشتیبانی از بیش از دو سیستم
+- [ ] نسخه لینوکس
+- [ ] اجرای خودکار هنگام ورود و حالت سینی سیستم
+
+</div>
+
+---
+
+Built by [Ali Zangene — Codip](https://codip.ir) · ali@codip.ir
