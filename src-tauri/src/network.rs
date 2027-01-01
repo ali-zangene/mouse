@@ -48,6 +48,13 @@ pub fn detect_local_wifi_ip() -> String {
     "127.0.0.1".to_string()
 }
 
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
 fn now_micros() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -169,7 +176,7 @@ async fn pump_encrypted_stream(
     channel: EncryptedChannel,
     peer_fp: String,
     session: Session,
-    outbound_rx: &mut mpsc::UnboundedReceiver<WireMessage>,
+    outbound_rx: &mut mpsc::Receiver<WireMessage>,
     inbound_tx: &mpsc::UnboundedSender<WireMessage>,
     on_status: &StatusCallback,
 ) {
@@ -187,6 +194,11 @@ async fn pump_encrypted_stream(
 
     // Dedicated reader task: a frame read is never cancelled mid-way (the old
     // select! loop could drop half-read frames when an outbound move won).
+    // Last inbound frame time: if the peer dies without closing TCP (sleep,
+    // Wi-Fi drop, crash), pings go unanswered and we must declare the link
+    // dead instead of trapping the cursor on a ghost connection forever.
+    let last_inbound_ms = Arc::new(AtomicU64::new(now_millis()));
+    let last_inbound_reader = Arc::clone(&last_inbound_ms);
     let inbound_for_reader = inbound_tx.clone();
     let status_for_reader = Arc::clone(on_status);
     let peer_for_reader = peer_fp.clone();
@@ -197,6 +209,7 @@ async fn pump_encrypted_stream(
                 Ok(f) => f,
                 Err(_) => break,
             };
+            last_inbound_reader.store(now_millis(), Ordering::Relaxed);
             let plain = match rx_channel.open(&sealed) {
                 Ok(p) => p,
                 Err(_) => {
@@ -247,6 +260,9 @@ async fn pump_encrypted_stream(
         batch.clear();
         tokio::select! {
             _ = ping_interval.tick() => {
+                if now_millis().saturating_sub(last_inbound_ms.load(Ordering::Relaxed)) > 7_000 {
+                    break 'writer; // peer silent >7s despite 2s pings: link is dead
+                }
                 batch.push(WireMessage::PingRequest { client_time: now_micros() });
             }
             maybe = outbound_rx.recv() => {
@@ -294,7 +310,7 @@ pub async fn run_direct_lan_server(
     config: KvmConfig,
     identity: Arc<DeviceIdentity>,
     session: Session,
-    mut outbound_rx: mpsc::UnboundedReceiver<WireMessage>,
+    mut outbound_rx: mpsc::Receiver<WireMessage>,
     inbound_tx: mpsc::UnboundedSender<WireMessage>,
     on_status: StatusCallback,
 ) {
@@ -461,7 +477,7 @@ pub async fn run_direct_lan_client(
     config: KvmConfig,
     identity: Arc<DeviceIdentity>,
     session: Session,
-    mut outbound_rx: mpsc::UnboundedReceiver<WireMessage>,
+    mut outbound_rx: mpsc::Receiver<WireMessage>,
     inbound_tx: mpsc::UnboundedSender<WireMessage>,
     on_status: StatusCallback,
 ) {
@@ -662,9 +678,9 @@ mod tests {
         let id_b = Arc::new(DeviceIdentity::load_or_create(dir.join("b")));
         let generation = Arc::new(AtomicU64::new(1));
         let session = Session::new(Arc::clone(&generation), 1);
-        let (a_out_tx, a_out_rx) = mpsc::unbounded_channel();
+        let (a_out_tx, a_out_rx) = mpsc::channel(64);
         let (a_in_tx, mut a_in_rx) = mpsc::unbounded_channel();
-        let (b_out_tx, b_out_rx) = mpsc::unbounded_channel();
+        let (b_out_tx, b_out_rx) = mpsc::channel(64);
         let (b_in_tx, mut b_in_rx) = mpsc::unbounded_channel();
         let connected_count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let cc = Arc::clone(&connected_count);
@@ -685,12 +701,12 @@ mod tests {
         }
         assert!(connected_count.load(Ordering::SeqCst) >= 2, "both sides connected");
         // B -> A
-        b_out_tx.send(WireMessage::MouseMove { x: 0.25, y: 0.75 }).unwrap();
+        b_out_tx.try_send(WireMessage::MouseMove { x: 0.25, y: 0.75 }).unwrap();
         let got = tokio::time::timeout(Duration::from_secs(10), a_in_rx.recv()).await
             .expect("A receives").expect("channel open");
         assert!(matches!(got, WireMessage::MouseMove { x, .. } if (x - 0.25).abs() < 0.01));
         // A -> B
-        a_out_tx.send(WireMessage::KeyEvent { key: "a".into(), action: "down".into(), source_os: "windows".into() }).unwrap();
+        a_out_tx.try_send(WireMessage::KeyEvent { key: "a".into(), action: "down".into(), source_os: "windows".into() }).unwrap();
         let got = tokio::time::timeout(Duration::from_secs(10), b_in_rx.recv()).await
             .expect("B receives").expect("channel open");
         assert!(matches!(got, WireMessage::KeyEvent { ref key, .. } if key == "a"));

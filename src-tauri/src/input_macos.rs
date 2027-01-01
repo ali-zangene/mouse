@@ -18,6 +18,8 @@ use std::sync::{
 use tokio::sync::mpsc;
 
 use crate::protocol::{EdgeSide, KvmConfig, WireMessage};
+#[cfg(target_os = "macos")]
+use crate::protocol::scaled_delta;
 
 const INJECT_TAG: i64 = 0x5359_4E43;
 
@@ -188,44 +190,94 @@ fn wire_to_mac_keycode(key: &str, source_os: &str, map_cmd_to_ctrl: bool) -> Opt
     Some(code)
 }
 
+// ONE event-tap thread for the whole app lifetime, same as Windows: the old
+// code spawned a new tap + runloop on every start/restart and the old tap
+// stayed alive capturing with stale config, which stacked up and hung the
+// app. Now start/stop only swap this runtime; with no runtime the tap
+// passes every event through untouched.
+#[cfg(target_os = "macos")]
+struct MacRuntime {
+    edge: EdgeSide,
+    sensitivity: f64,
+    screen_w: u32,
+    screen_h: u32,
+    active_remote: Arc<AtomicBool>,
+    connected: Arc<AtomicBool>,
+    tx: mpsc::Sender<WireMessage>,
+    on_switch: Arc<dyn Fn(bool) + Send + Sync>,
+    remote_x: f64,
+    remote_y: f64,
+    last_x: f64,
+    last_y: f64,
+}
+
+#[cfg(target_os = "macos")]
+static MAC_RUNTIME: OnceLock<Mutex<Option<MacRuntime>>> = OnceLock::new();
+#[cfg(target_os = "macos")]
+static MAC_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "macos")]
+pub fn stop_controller_hooks() {
+    if let Some(lock) = MAC_RUNTIME.get() {
+        *lock.lock().unwrap() = None;
+    }
+}
+
+/// Layout chosen by the initiating computer; applied live, no restart.
+#[cfg(target_os = "macos")]
+pub fn set_edge(edge: EdgeSide) {
+    if let Some(lock) = MAC_RUNTIME.get() {
+        if let Some(rt) = lock.lock().unwrap().as_mut() {
+            rt.edge = edge;
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 pub fn start_controller_hooks(
     config: KvmConfig,
     screen_w: u32,
     screen_h: u32,
-    running: Arc<AtomicBool>,
+    _running: Arc<AtomicBool>,
     active_remote: Arc<AtomicBool>,
     connected: Arc<AtomicBool>,
-    tx: mpsc::UnboundedSender<WireMessage>,
+    tx: mpsc::Sender<WireMessage>,
     on_switch: Arc<dyn Fn(bool) + Send + Sync>,
 ) {
+    let lock = MAC_RUNTIME.get_or_init(|| Mutex::new(None));
+    *lock.lock().unwrap() = Some(MacRuntime {
+        edge: config.secondary_edge,
+        sensitivity: config.sensitivity,
+        screen_w,
+        screen_h,
+        active_remote,
+        connected,
+        tx,
+        on_switch,
+        remote_x: 0.5,
+        remote_y: 0.5,
+        last_x: (screen_w / 2) as f64,
+        last_y: (screen_h / 2) as f64,
+    });
+
+    if MAC_THREAD_STARTED.swap(true, Ordering::SeqCst) {
+        return; // persistent tap thread already running; state swap is enough
+    }
     std::thread::spawn(move || {
       // Retry until the tap is created: granting Accessibility / Input
       // Monitoring while the app runs must activate capture with no restart.
       loop {
-        if !running.load(Ordering::Relaxed) {
-            set_capture_state(false, None);
-            return;
-        }
-        let config = config.clone();
-        let running = Arc::clone(&running);
-        let active_remote = Arc::clone(&active_remote);
-        let connected = Arc::clone(&connected);
-        let tx = tx.clone();
-        let on_switch = Arc::clone(&on_switch);
-        // Always attempt the tap: it is the ground truth. TCC checks on
-        // unsigned builds can say 'denied' while capture actually works.
-        let remote_x = Arc::new(Mutex::new(0.5_f64));
-        let remote_y = Arc::new(Mutex::new(0.5_f64));
-        let last_x = Arc::new(Mutex::new((screen_w / 2) as f64));
-        let last_y = Arc::new(Mutex::new((screen_h / 2) as f64));
-
         let events = vec![
             CGEventType::MouseMoved,
             CGEventType::LeftMouseDown,
             CGEventType::LeftMouseUp,
+            CGEventType::LeftMouseDragged,
             CGEventType::RightMouseDown,
             CGEventType::RightMouseUp,
+            CGEventType::RightMouseDragged,
+            CGEventType::OtherMouseDown,
+            CGEventType::OtherMouseUp,
+            CGEventType::OtherMouseDragged,
             CGEventType::ScrollWheel,
             CGEventType::KeyDown,
             CGEventType::KeyUp,
@@ -240,119 +292,172 @@ pub fn start_controller_hooks(
                 if event.get_integer_value_field(EventField::EVENT_SOURCE_USER_DATA) == INJECT_TAG {
                     return Some(event.to_owned());
                 }
-                if !running.load(Ordering::Relaxed) {
+                // Never block the tap on the lock (macOS disables slow taps);
+                // if contended, pass this event through.
+                let Some(lock) = MAC_RUNTIME.get() else {
                     return Some(event.to_owned());
-                }
+                };
+                let Ok(mut guard) = lock.try_lock() else {
+                    return Some(event.to_owned());
+                };
+                let Some(rt) = guard.as_mut() else {
+                    return Some(event.to_owned());
+                };
 
-                let is_remote = active_remote.load(Ordering::Relaxed);
+                // Collect side effects; execute them after dropping the lock
+                // (on_switch emits to the UI, warp re-enters this tap).
+                let mut swallow = false;
+                let mut switch: Option<(Arc<dyn Fn(bool) + Send + Sync>, bool)> = None;
+                let mut messages: Vec<WireMessage> = Vec::new();
+                let mut warp: Option<(f64, f64)> = None;
+                let tx = rt.tx.clone();
+                let is_remote = rt.active_remote.load(Ordering::Relaxed);
+                let (screen_w, screen_h) = (rt.screen_w, rt.screen_h);
+                let cx = (screen_w / 2) as f64;
+                let cy = (screen_h / 2) as f64;
+
                 match etype {
-                    CGEventType::MouseMoved => {
+                    CGEventType::MouseMoved
+                    | CGEventType::LeftMouseDragged
+                    | CGEventType::RightMouseDragged
+                    | CGEventType::OtherMouseDragged => {
                         let pt = event.location();
                         if !is_remote {
-                            let crossed = match config.secondary_edge {
+                            let crossed = match rt.edge {
                                 EdgeSide::Right => pt.x >= (screen_w as f64 - 2.0),
                                 EdgeSide::Left => pt.x <= 2.0,
                                 EdgeSide::Top => pt.y <= 2.0,
                                 EdgeSide::Bottom => pt.y >= (screen_h as f64 - 2.0),
                             };
-                            if crossed && connected.load(Ordering::Relaxed) {
-                                let (rx, ry) = match config.secondary_edge {
+                            if crossed && rt.connected.load(Ordering::Relaxed) {
+                                let (rx, ry) = match rt.edge {
                                     EdgeSide::Right => (0.02, (pt.y / screen_h.max(1) as f64).clamp(0.0, 1.0)),
                                     EdgeSide::Left => (0.98, (pt.y / screen_h.max(1) as f64).clamp(0.0, 1.0)),
                                     EdgeSide::Top => ((pt.x / screen_w.max(1) as f64).clamp(0.0, 1.0), 0.98),
                                     EdgeSide::Bottom => ((pt.x / screen_w.max(1) as f64).clamp(0.0, 1.0), 0.02),
                                 };
-                                *remote_x.lock().unwrap() = rx;
-                                *remote_y.lock().unwrap() = ry;
-                                active_remote.store(true, Ordering::Relaxed);
-                                (on_switch)(true);
-                                let _ = tx.send(WireMessage::MouseMove { x: rx, y: ry });
-                                let cx = (screen_w / 2) as f64;
-                                let cy = (screen_h / 2) as f64;
-                                *last_x.lock().unwrap() = cx;
-                                *last_y.lock().unwrap() = cy;
-                                let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(cx, cy));
-                                return None;
+                                rt.remote_x = rx;
+                                rt.remote_y = ry;
+                                rt.last_x = cx;
+                                rt.last_y = cy;
+                                rt.active_remote.store(true, Ordering::Relaxed);
+                                switch = Some((Arc::clone(&rt.on_switch), true));
+                                messages.push(WireMessage::MouseMove { x: rx, y: ry });
+                                warp = Some((cx, cy));
+                                swallow = true;
                             }
-                            return Some(event.to_owned());
+                        } else if !rt.connected.load(Ordering::Relaxed) {
+                            // Link died while controlling the peer: free the
+                            // cursor immediately instead of trapping it.
+                            rt.active_remote.store(false, Ordering::Relaxed);
+                            switch = Some((Arc::clone(&rt.on_switch), false));
+                        } else if pt.x == cx && pt.y == cy {
+                            swallow = true; // warp-to-center echo
                         } else {
-                            let cx = (screen_w / 2) as f64;
-                            let cy = (screen_h / 2) as f64;
-                            // CGWarpMouseCursorPosition(center) re-enters this tap
-                            // with a zero delta; swallow it instead of flooding
-                            // the wire with duplicate moves.
-                            if pt.x == cx && pt.y == cy {
-                                return None;
-                            }
-                            let dx = (pt.x - *last_x.lock().unwrap()) * config.sensitivity;
-                            let dy = (pt.y - *last_y.lock().unwrap()) * config.sensitivity;
-                            let mut rx = *remote_x.lock().unwrap() + dx / screen_w.max(1) as f64;
-                            let mut ry = *remote_y.lock().unwrap() + dy / screen_h.max(1) as f64;
-
-                            let returned = match config.secondary_edge.opposite() {
+                            // Mac deltas are small (trackpad especially):
+                            // sensitivity + acceleration, fractions preserved.
+                            let (sdx, sdy) = scaled_delta(
+                                pt.x - rt.last_x,
+                                pt.y - rt.last_y,
+                                rt.sensitivity,
+                            );
+                            let mut rx = rt.remote_x + sdx / screen_w.max(1) as f64;
+                            let mut ry = rt.remote_y + sdy / screen_h.max(1) as f64;
+                            let returned = match rt.edge.opposite() {
                                 EdgeSide::Left => rx < 0.0,
                                 EdgeSide::Right => rx > 1.0,
                                 EdgeSide::Top => ry < 0.0,
                                 EdgeSide::Bottom => ry > 1.0,
                             };
                             if returned {
-                                active_remote.store(false, Ordering::Relaxed);
-                                (on_switch)(false);
-                                return Some(event.to_owned());
+                                rt.active_remote.store(false, Ordering::Relaxed);
+                                switch = Some((Arc::clone(&rt.on_switch), false));
+                            } else {
+                                rx = rx.clamp(0.0, 1.0);
+                                ry = ry.clamp(0.0, 1.0);
+                                rt.remote_x = rx;
+                                rt.remote_y = ry;
+                                rt.last_x = cx;
+                                rt.last_y = cy;
+                                messages.push(WireMessage::MouseMove { x: rx, y: ry });
+                                warp = Some((cx, cy));
+                                swallow = true;
                             }
-                            rx = rx.clamp(0.0, 1.0);
-                            ry = ry.clamp(0.0, 1.0);
-                            *remote_x.lock().unwrap() = rx;
-                            *remote_y.lock().unwrap() = ry;
-                            let _ = tx.send(WireMessage::MouseMove { x: rx, y: ry });
-                            *last_x.lock().unwrap() = cx;
-                            *last_y.lock().unwrap() = cy;
-                            let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(cx, cy));
-                            return None;
                         }
                     }
-                    CGEventType::LeftMouseDown | CGEventType::LeftMouseUp if is_remote => {
-                        let rx = *remote_x.lock().unwrap();
-                        let ry = *remote_y.lock().unwrap();
-                        let action = if matches!(etype, CGEventType::LeftMouseDown) { "down" } else { "up" };
-                        let _ = tx.send(WireMessage::MouseClick { button: "left".into(), action: action.into(), x: rx, y: ry });
-                        return None;
-                    }
-                    CGEventType::RightMouseDown | CGEventType::RightMouseUp if is_remote => {
-                        let rx = *remote_x.lock().unwrap();
-                        let ry = *remote_y.lock().unwrap();
-                        let action = if matches!(etype, CGEventType::RightMouseDown) { "down" } else { "up" };
-                        let _ = tx.send(WireMessage::MouseClick { button: "right".into(), action: action.into(), x: rx, y: ry });
-                        return None;
+                    CGEventType::LeftMouseDown | CGEventType::LeftMouseUp
+                    | CGEventType::RightMouseDown | CGEventType::RightMouseUp
+                    | CGEventType::OtherMouseDown | CGEventType::OtherMouseUp
+                        if is_remote =>
+                    {
+                        if !rt.connected.load(Ordering::Relaxed) {
+                            rt.active_remote.store(false, Ordering::Relaxed);
+                            switch = Some((Arc::clone(&rt.on_switch), false));
+                        } else {
+                            let (button, action) = match etype {
+                                CGEventType::LeftMouseDown => ("left", "down"),
+                                CGEventType::LeftMouseUp => ("left", "up"),
+                                CGEventType::RightMouseDown => ("right", "down"),
+                                CGEventType::RightMouseUp => ("right", "up"),
+                                CGEventType::OtherMouseDown => ("middle", "down"),
+                                _ => ("middle", "up"),
+                            };
+                            messages.push(WireMessage::MouseClick {
+                                button: button.into(),
+                                action: action.into(),
+                                x: rt.remote_x,
+                                y: rt.remote_y,
+                            });
+                            swallow = true;
+                        }
                     }
                     CGEventType::ScrollWheel if is_remote => {
-                        let dy = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1) as i32;
-                        let _ = tx.send(WireMessage::MouseScroll { dx: 0, dy });
-                        return None;
+                        if !rt.connected.load(Ordering::Relaxed) {
+                            rt.active_remote.store(false, Ordering::Relaxed);
+                            switch = Some((Arc::clone(&rt.on_switch), false));
+                        } else {
+                            let dy = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_1) as i32;
+                            let dx = event.get_integer_value_field(EventField::SCROLL_WHEEL_EVENT_DELTA_AXIS_2) as i32;
+                            messages.push(WireMessage::MouseScroll { dx, dy });
+                            swallow = true;
+                        }
                     }
                     CGEventType::KeyDown | CGEventType::KeyUp => {
                         let code = event.get_integer_value_field(EventField::KEYBOARD_EVENT_KEYCODE);
                         let is_down = matches!(etype, CGEventType::KeyDown);
-                        if code == 100 && is_down && connected.load(Ordering::Relaxed) {
+                        if code == 100 && is_down && rt.connected.load(Ordering::Relaxed) {
                             let next = !is_remote;
-                            active_remote.store(next, Ordering::Relaxed);
-                            (on_switch)(next);
-                            return None;
-                        }
-                        if is_remote {
-                            if let Some(key_name) = mac_keycode_to_wire(code) {
-                                let _ = tx.send(WireMessage::KeyEvent {
+                            rt.active_remote.store(next, Ordering::Relaxed);
+                            switch = Some((Arc::clone(&rt.on_switch), next));
+                            swallow = true;
+                        } else if is_remote {
+                            if !rt.connected.load(Ordering::Relaxed) {
+                                rt.active_remote.store(false, Ordering::Relaxed);
+                                switch = Some((Arc::clone(&rt.on_switch), false));
+                            } else if let Some(key_name) = mac_keycode_to_wire(code) {
+                                messages.push(WireMessage::KeyEvent {
                                     key: key_name,
                                     action: if is_down { "down".into() } else { "up".into() },
                                     source_os: "mac".into(),
                                 });
-                                return None;
+                                swallow = true;
                             }
                         }
                     }
                     _ => {}
                 }
-                Some(event.to_owned())
+
+                drop(guard);
+                if let Some((cb, is_remote)) = switch {
+                    cb(is_remote);
+                }
+                for msg in messages {
+                    let _ = tx.try_send(msg);
+                }
+                if let Some((wx, wy)) = warp {
+                    let _ = CGDisplay::warp_mouse_cursor_position(CGPoint::new(wx, wy));
+                }
+                if swallow { None } else { Some(event.to_owned()) }
             },
         );
 
@@ -374,6 +479,7 @@ pub fn start_controller_hooks(
                     }
                 }
                 set_capture_state(false, None);
+                MAC_THREAD_STARTED.store(false, Ordering::SeqCst);
                 return;
             }
             Err(_) => {
@@ -421,6 +527,8 @@ pub fn apply_remote_input(msg: &WireMessage, screen_w: u32, screen_h: u32, map_c
                 ("left", "up") => (CGEventType::LeftMouseUp, CGMouseButton::Left),
                 ("right", "down") => (CGEventType::RightMouseDown, CGMouseButton::Right),
                 ("right", "up") => (CGEventType::RightMouseUp, CGMouseButton::Right),
+                ("middle", "down") => (CGEventType::OtherMouseDown, CGMouseButton::Center),
+                ("middle", "up") => (CGEventType::OtherMouseUp, CGMouseButton::Center),
                 _ => return,
             };
             if let Ok(ev) = CGEvent::new_mouse_event(source, ev_type, pt, btn) {
@@ -428,8 +536,8 @@ pub fn apply_remote_input(msg: &WireMessage, screen_w: u32, screen_h: u32, map_c
                 ev.post(CGEventTapLocation::HID);
             }
         }
-        WireMessage::MouseScroll { dy, .. } => {
-            if let Ok(ev) = CGEvent::new_scroll_event(source, ScrollEventUnit::LINE, 1, *dy, 0, 0) {
+        WireMessage::MouseScroll { dx, dy } => {
+            if let Ok(ev) = CGEvent::new_scroll_event(source, ScrollEventUnit::LINE, 2, *dy, *dx, 0) {
                 ev.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, INJECT_TAG);
                 ev.post(CGEventTapLocation::HID);
             }
@@ -459,9 +567,15 @@ pub fn start_controller_hooks(
     _running: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _active_remote: std::sync::Arc<std::sync::atomic::AtomicBool>,
     _connected: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    _tx: tokio::sync::mpsc::UnboundedSender<WireMessage>,
+    _tx: tokio::sync::mpsc::Sender<WireMessage>,
     _on_switch: std::sync::Arc<dyn Fn(bool) + Send + Sync>,
 ) {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn stop_controller_hooks() {}
+
+#[cfg(not(target_os = "macos"))]
+pub fn set_edge(_edge: EdgeSide) {}
 
 #[cfg(not(target_os = "macos"))]
 pub fn apply_remote_input(_msg: &WireMessage, _screen_w: u32, _screen_h: u32, _map_cmd_to_ctrl: bool) {}

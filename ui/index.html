@@ -111,6 +111,22 @@
     background:radial-gradient(circle at 35% 35%,#7db8ff,#0066ff 65%,#003fa3);box-shadow:0 0 22px rgba(77,148,255,.85)}
   #portal.show .ring{animation:portalspin .55s ease}
   @keyframes portalspin{from{transform:rotate(-160deg) scale(.6)}to{transform:rotate(0) scale(1)}}
+  #layoutModal{position:fixed;inset:0;z-index:120;display:none;align-items:center;justify-content:center;
+    background:rgba(4,8,20,.72);backdrop-filter:blur(6px)}
+  #layoutModal.show{display:flex}
+  .modalbox{width:min(340px,88vw);background:#101830;border:1px solid var(--line);border-radius:18px;
+    padding:20px;box-shadow:0 30px 70px rgba(0,0,0,.6);text-align:center}
+  .modalbox h3{margin:0 0 6px;font-size:16px}
+  .modalbox p{margin:0 0 16px;color:var(--muted);font-size:12px;line-height:1.9}
+  .dirgrid{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;align-items:stretch}
+  .dirbtn{background:rgba(255,255,255,.05);border:1px solid var(--line);color:var(--ink);
+    border-radius:12px;padding:14px 4px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer}
+  .dirbtn:hover,.dirbtn.sel{border-color:var(--blue);background:rgba(0,102,255,.22)}
+  .dircenter{display:grid;place-items:center;color:var(--muted);font-size:11px;
+    border:1.5px solid var(--blue);border-radius:12px;background:rgba(0,102,255,.15);padding:8px 2px}
+  .modalcancel{margin-top:14px;background:none;border:none;color:var(--muted);
+    font-family:inherit;font-size:12.5px;cursor:pointer}
+  input[type=range]{accent-color:var(--blue);width:130px}
   #portal b{font-size:13.5px;font-weight:900;display:block}
   #portal span{font-size:10.5px;color:var(--muted)}
 </style>
@@ -136,6 +152,21 @@
   <circle cx="20" cy="12" r="2" />
   <circle cx="4" cy="12" r="2" />
 </svg></div><div><b id="portalTitle">پورتال</b><span id="portalSub"></span></div></div>
+
+<div id="layoutModal">
+  <div class="modalbox">
+    <h3>سیستم دوم کدام سمت این سیستم است؟</h3>
+    <p>تو اتصال را شروع می‌کنی، پس جهت را تو انتخاب کن؛ سیستم مقابل خودش جهت برعکس را می‌گیرد و لازم نیست آنجا چیزی تنظیم شود.</p>
+    <div class="dirgrid" dir="ltr">
+      <span></span><button class="dirbtn" data-edge="top">بالا</button><span></span>
+      <button class="dirbtn" data-edge="left">چپ</button>
+      <div class="dircenter">این سیستم</div>
+      <button class="dirbtn" data-edge="right">راست</button>
+      <span></span><button class="dirbtn" data-edge="bottom">پایین</button><span></span>
+    </div>
+    <button class="modalcancel" id="layoutCancel">انصراف</button>
+  </div>
+</div>
 
 <header>
   <div class="logo"><svg
@@ -252,7 +283,7 @@
   <line x1="12" x2="12" y1="17" y2="21" />
 </svg></span><b id="peerName">سیستم دوم</b><span id="peerState">منتظر اتصال</span></div></div>
     </div>
-    <p class="note">خط قرمز لبه عبور نشانگر است. روی هر دو سیستم، سمت درست را انتخاب کن.</p>
+    <p class="note" id="layoutNote">خط قرمز لبه عبور نشانگر است. جهت را فقط سیستمی که اتصال را شروع می‌کند انتخاب می‌کند؛ طرف مقابل خودکار برعکسش را می‌گیرد.</p>
     <div class="row" style="margin-top:8px"><div class="grow"><b>سیستم دوم کدام سمت است؟</b></div>
       <select id="edge"><option value="right">سمت راست</option><option value="left">سمت چپ</option>
         <option value="top">بالا</option><option value="bottom">پایین</option></select></div>
@@ -266,6 +297,13 @@
   <h2>تنظیمات</h2>
   <div class="card row"><div class="grow"><b>کد جفت‌سازی PIN</b><p id="meMeta">روی هر دو سیستم یکسان باشد.</p></div>
     <input id="pin" class="mono pin" value="298756" maxlength="6"></div>
+  <div class="card row"><div class="grow"><b>سرعت موس روی سیستم دوم</b>
+    <p>پیش‌فرض مک ۲٫۲ برابر است تا موس و ترک‌پد مک روی ویندوز کند نباشند.</p></div>
+    <input type="range" id="sens" min="0.5" max="4" step="0.1" value="1">
+    <b id="sensVal" class="mono">1.0×</b></div>
+  <div class="card row"><div class="grow"><b>ارسال فایل</b>
+    <p>بعد از پایدار شدن هسته اصلی فعال می‌شود تا روی موس و کیبورد لگ نیندازد.</p></div>
+    <button class="btn ghost" disabled style="opacity:.45;cursor:not-allowed">به‌زودی</button></div>
   <div class="card row"><div class="grow"><b>تطبیق Cmd ⌘ و Ctrl</b></div>
     <label class="sw"><input type="checkbox" id="mapKeys" checked><i></i></label></div>
   <div class="card row"><div class="grow"><b>همگام‌سازی کلیپ‌بورد</b></div>
@@ -273,13 +311,13 @@
   <div class="card row"><div class="grow"><b>قفل روی همین دستگاه جفت‌شده</b></div>
     <label class="sw"><input type="checkbox" id="lock" checked><i></i></label></div>
   <div class="card"><b>اگر سیستم دوم پیدا نشد</b>
-    <p>هر دو سیستم روی یک شبکه باشند، فایروال پورت‌های <span class="mono">8765</span> و <span class="mono">8766</span> را باز بگذارد و شبکه ویندوز روی Private باشد.</p></div>
+    <p>اینترنت لازم نیست؛ فقط هر دو سیستم روی یک شبکه محلی باشند (یک وای‌فای، کابل شبکه، یا هات‌اسپات یکی از سیستم‌ها). فایروال پورت‌های <span class="mono">8765</span> و <span class="mono">8766</span> را باز بگذارد و شبکه ویندوز روی Private باشد.</p></div>
 </section>
 
 <section>
   <h2>درباره ما</h2>
   <div class="card row"><div class="logo" style="width:42px;height:42px;background:#fff"><img src="data:image/png;base64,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" alt="Codip"></div>
-    <div class="grow"><b>KVMouse ساخته کدیپ (Codip) · نسخه <span id="ver" class="mono">1.5.0</span></b>
+    <div class="grow"><b>KVMouse ساخته کدیپ (Codip) · نسخه <span id="ver" class="mono">1.6.0</span></b>
       <p>کنترل دو کامپیوتر با یک موس و کیبورد؛ فقط شبکه محلی، رمزگذاری‌شده و بدون لگ.</p>
       <div class="links">
         <a href="https://codip.ir" target="_blank" rel="noreferrer"><svg
@@ -341,20 +379,24 @@ const invoke = window.__TAURI__?.core?.invoke;
 const listen = window.__TAURI__?.event?.listen;
 let sys = {os:'windows',deviceName:'این سیستم',localIp:'—',screenWidth:0,screenHeight:0};
 let role = 'controller', connected = false, peers = [], portalTimer = null, autoFor = '', autoAt = 0;
+let pendingConnect = null, remoteOs = null;
 const $ = id => document.getElementById(id);
 const ICON_APPLE = '<svg fill="currentColor" role="img" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>';
 const ICON_WINDOWS = '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.5 10.5 4.4v7.1H3zM12 4.2 21 3v8.5h-9zM3 13h7.5v7.1L3 19zM12 13h9v8.5l-9-1.2z"/></svg>';
 const saved = JSON.parse(localStorage.getItem('kvmouse') || '{}');
 if (saved.pin) $('pin').value = saved.pin;
 if (saved.edge) $('edge').value = saved.edge;
-function save(){ localStorage.setItem('kvmouse', JSON.stringify({pin:$('pin').value, edge:$('edge').value})); }
+if (saved.sens) $('sens').value = saved.sens;
+function save(){ localStorage.setItem('kvmouse', JSON.stringify({pin:$('pin').value, edge:$('edge').value, sens:$('sens').value})); }
+function sensLabel(){ $('sensVal').textContent = Number($('sens').value).toFixed(1) + '×'; }
+sensLabel();
 
 function config(serverUrl){
   return {pin:$('pin').value.trim()||'298756',passphrase:'',strictLanOnly:true,
     lockToPairedDevice:$('lock').checked,role,localOs:sys.os,
-    remoteOs:sys.os==='mac'?'windows':'mac',secondaryEdge:$('edge').value,
+    remoteOs:remoteOs||(sys.os==='mac'?'windows':'mac'),secondaryEdge:$('edge').value,
     mapCmdToCtrl:$('mapKeys').checked,syncClipboard:$('clip').checked,
-    sensitivity:1.0,lanPort:8765,serverUrl:serverUrl||'',useLocalLan:true};
+    sensitivity:Number($('sens').value)||1,lanPort:8765,serverUrl:serverUrl||'',useLocalLan:true};
 }
 let currentServer = '';
 async function start(serverUrl){
@@ -365,13 +407,30 @@ async function start(serverUrl){
 }
 function restart(){ start(role==='receiver' ? currentServer : ''); }
 $('stopBtn').onclick = async () => { role='controller'; start(''); };
+/* ---- direction modal: only the initiating computer picks ---- */
+function askDirection(connectFn){
+  pendingConnect = connectFn;
+  document.querySelectorAll('.dirbtn').forEach(b =>
+    b.classList.toggle('sel', b.dataset.edge === $('edge').value));
+  $('layoutModal').classList.add('show');
+}
+document.querySelectorAll('.dirbtn').forEach(b => b.onclick = () => {
+  $('edge').value = b.dataset.edge; save(); drawLayout();
+  $('layoutModal').classList.remove('show');
+  const fn = pendingConnect; pendingConnect = null;
+  if(fn) fn();
+});
+$('layoutCancel').onclick = () => { pendingConnect = null; $('layoutModal').classList.remove('show'); };
+
 $('manualBtn').onclick = () => {
   const ip = $('manualIp').value.trim(); if(!ip) return;
-  role='receiver'; start(ip.includes(':') ? ip : ip+':8765');
+  askDirection(() => { role='receiver'; remoteOs = null; start(ip.includes(':') ? ip : ip+':8765'); });
 };
 $('pin').onchange = () => { save(); restart(); };
 $('edge').onchange = () => { save(); drawLayout(); restart(); };
 for (const id of ['mapKeys','clip','lock']) $(id).onchange = restart;
+$('sens').oninput = sensLabel;
+$('sens').onchange = () => { save(); restart(); };
 $('trayBtn').onclick = () => invoke && invoke('hide_to_tray');
 
 /* ---- macOS permissions panel (live) ---- */
@@ -411,10 +470,13 @@ function showPortal(kind){
 }
 
 function drawLayout(){
-  const left = $('edge').value === 'left';
-  $('meScreen').style.order = left ? 3 : 1;
+  const edge = $('edge').value;
+  const layout = document.querySelector('.layout');
+  layout.style.flexDirection = edge === 'top' ? 'column-reverse' : edge === 'bottom' ? 'column' : 'row';
+  const flip = edge === 'left';
+  $('meScreen').style.order = flip ? 3 : 1;
   $('edgeGlow').style.order = 2;
-  $('peerScreen').style.order = left ? 1 : 3;
+  $('peerScreen').style.order = flip ? 1 : 3;
   $('meName').textContent = sys.deviceName;
   $('meRes').textContent = sys.screenWidth ? sys.screenWidth + '×' + sys.screenHeight : '';
   $('peerName').textContent = peers[0]?.name || 'سیستم دوم';
@@ -469,7 +531,7 @@ function renderPeers(){
       const btn = document.createElement('button'); btn.className = 'btn';
       btn.textContent = connected ? 'متصل ✓' : 'اتصال';
       btn.disabled = connected;
-      btn.onclick = () => { role='receiver'; $('stateText').textContent='در حال اتصال به '+p.name+'…'; start(p.ip+':'+p.port); };
+      btn.onclick = () => askDirection(() => { role='receiver'; remoteOs = p.os; $('stateText').textContent='در حال اتصال به '+p.name+'…'; start(p.ip+':'+p.port); });
       div.appendChild(btn); box.appendChild(div);
     }
   }
@@ -491,6 +553,7 @@ async function boot(){
   drawLayout(); renderPeers();
   if(!invoke) return;
   sys = await invoke('get_system_info');
+  if(!saved.sens && sys.os === 'mac'){ $('sens').value = 2.2; sensLabel(); }
   $('meMeta').innerHTML = 'روی هر دو سیستم یکسان باشد · IP این سیستم: <span class="mono">' + sys.localIp + '</span>';
   if(sys.os === 'mac'){
     $('permSection').style.display = '';
@@ -504,6 +567,7 @@ async function boot(){
     await listen('kvm://peers', e => { peers = e.payload; renderPeers(); });
     await listen('kvm://status', e => updateStatus(e.payload));
     await listen('kvm://portal', e => showPortal(e.payload?.kind || 'out'));
+    await listen('kvm://layout', e => { if(e.payload?.edge){ $('edge').value = e.payload.edge; save(); drawLayout(); $('layoutNote').textContent = 'جهت از سیستم شروع‌کننده تنظیم شد؛ لازم نیست اینجا چیزی را تغییر بدهی.'; } });
     await listen('kvm://update', e => onUpdateProgress(e.payload));
   }
   start('');

@@ -45,7 +45,7 @@ impl ClipboardBridge {
         &self,
         running: Arc<AtomicBool>,
         enabled: bool,
-        outbound_tx: mpsc::UnboundedSender<WireMessage>,
+        outbound_tx: mpsc::Sender<WireMessage>,
     ) {
         if !enabled {
             return;
@@ -72,7 +72,7 @@ impl ClipboardBridge {
                         let mut last = last_text.lock().unwrap();
                         if *last != text {
                             *last = text.clone();
-                            let _ = outbound_tx.send(WireMessage::ClipboardPush { text });
+                            let _ = outbound_tx.try_send(WireMessage::ClipboardPush { text });
                         }
                     }
                 }

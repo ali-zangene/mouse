@@ -11,6 +11,21 @@ Windows ↔ macOS are all supported.
 Built with **Rust + Tauri v2**, so the app is small, native and fast on both
 platforms.
 
+## What's new in 1.6.0
+
+- Mac mouse/trackpad speed fixed on Windows: per-computer sensitivity slider
+  (Mac default 2.2x) with a gentle acceleration curve; fractional movement
+  is preserved instead of being rounded away.
+- Not Responding / hang fixed: one persistent hook thread per app (hooks no
+  longer stack up on every reconnect), hooks never block on locks or the
+  network, the outbound queue is bounded, and a silent peer is declared
+  dead after 7s so the cursor is never trapped on a ghost connection.
+- Direction modal: only the computer that initiates the connection picks
+  which side the other screen is on; the peer applies the opposite edge
+  automatically. Mac-to-Mac and Windows-to-Windows work the same way.
+- File transfer section added (disabled for now, until the core is stable);
+  drag, middle-click and horizontal scroll now cross over too.
+
 ## What's new in 1.5.0
 
 - Fixed connected/disconnected flapping: session generations kill stale

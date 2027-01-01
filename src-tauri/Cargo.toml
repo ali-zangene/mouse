@@ -1,6 +1,6 @@
 [package]
 name = "synclink-kvm"
-version = "1.5.0"
+version = "1.6.0"
 description = "KVMouse — share one mouse, keyboard and clipboard between two computers over your local network, encrypted and lag-free"
 authors = ["Ali Zangene (Codip)"]
 edition = "2021"

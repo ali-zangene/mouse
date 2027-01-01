@@ -17,7 +17,8 @@ use tokio::sync::mpsc;
 
 use crate::clipboard::ClipboardBridge;
 use crate::protocol::{
-    DeviceRole, KvmConfig, KvmRuntimeStatus, OsType, PermissionsStatus, SystemInfo, WireMessage,
+    default_sensitivity, DeviceRole, KvmConfig, KvmRuntimeStatus, OsType, PermissionsStatus,
+    SystemInfo, WireMessage,
 };
 use crate::security::DeviceIdentity;
 
@@ -164,6 +165,10 @@ fn stop_kvm(app: AppHandle, state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
     }
     state.active_remote.store(false, Ordering::SeqCst);
     state.connected.store(false, Ordering::SeqCst);
+    #[cfg(target_os = "windows")]
+    input_windows::stop_controller_hooks();
+    #[cfg(target_os = "macos")]
+    input_macos::stop_controller_hooks();
     let mut st = state.status.lock().unwrap();
     st.running = false;
     st.connected = false;
@@ -180,7 +185,13 @@ fn stop_kvm(app: AppHandle, state: State<'_, AppRuntime>) -> KvmRuntimeStatus {
 }
 
 #[tauri::command]
-fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) -> KvmRuntimeStatus {
+fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, mut config: KvmConfig) -> KvmRuntimeStatus {
+    // Per-direction pointer gain: the Mac default (2.2) fixes the crawling
+    // cursor on Windows; the UI slider sends an explicit value per computer.
+    if !config.sensitivity.is_finite() || config.sensitivity <= 0.0 {
+        config.sensitivity = default_sensitivity(config.local_os);
+    }
+    config.sensitivity = config.sensitivity.clamp(0.25, 5.0);
     *state.role.lock().unwrap() = match config.role {
         DeviceRole::Controller => "controller".to_string(),
         DeviceRole::Receiver => "receiver".to_string(),
@@ -218,7 +229,7 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
         st.last_event = "در حال راه‌اندازی هسته امن Rust (بدون اینترنت)...".to_string();
     }
 
-    let (outbound_tx, outbound_rx) = mpsc::unbounded_channel::<WireMessage>();
+    let (outbound_tx, outbound_rx) = mpsc::channel::<WireMessage>(512);
     let (inbound_tx, mut inbound_rx) = mpsc::unbounded_channel::<WireMessage>();
     let clipboard = Arc::new(ClipboardBridge::new());
 
@@ -228,7 +239,7 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
     let on_switch: Arc<dyn Fn(bool) + Send + Sync> = Arc::new(move |is_remote| {
         // Tell the other computer too, so BOTH sides show the portal popup
         // the moment the cursor crosses the edge (TwinDesk-style).
-        let _ = switch_tx.send(WireMessage::ScreenSwitch {
+        let _ = switch_tx.try_send(WireMessage::ScreenSwitch {
             target: if is_remote { "remote".into() } else { "local".into() },
         });
         let mut st = status_arc.lock().unwrap();
@@ -274,10 +285,27 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
 
     let status_for_net = Arc::clone(&state.status);
     let connected_for_net = Arc::clone(&connected_flag);
+    let active_for_net = Arc::clone(&active_remote);
+    let layout_tx = outbound_tx.clone();
+    let layout_edge = config.secondary_edge;
+    let is_initiator = config.role == DeviceRole::Receiver;
+    let layout_sent = Arc::new(AtomicBool::new(false));
     let app_for_net = app.clone();
     let status_cb: network::StatusCallback =
         Arc::new(move |connected, encrypted, latency_us, peer_fp, msg| {
             connected_for_net.store(connected, Ordering::SeqCst);
+            if connected {
+                // The computer that initiated the connection picked the
+                // direction in the modal; tell the peer once per connection
+                // so it applies the opposite edge automatically.
+                if is_initiator && !layout_sent.swap(true, Ordering::SeqCst) {
+                    let _ = layout_tx.try_send(WireMessage::LayoutSync { edge: layout_edge });
+                }
+            } else {
+                layout_sent.store(false, Ordering::SeqCst);
+                // Never trap the cursor on a dead link.
+                active_for_net.store(false, Ordering::SeqCst);
+            }
             let mut st = status_for_net.lock().unwrap();
             st.connected = connected;
             st.encrypted = encrypted;
@@ -333,9 +361,15 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
             // Drain everything queued and coalesce: applying a backlog of stale
             // mouse positions one by one is what makes the cursor feel laggy.
             let mut batch = Vec::with_capacity(64);
-            match inbound_rx.recv().await {
-                Some(msg) => batch.push(msg),
-                None => break,
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(500),
+                inbound_rx.recv(),
+            )
+            .await
+            {
+                Ok(Some(msg)) => batch.push(msg),
+                Ok(None) => break,
+                Err(_) => continue, // re-check run_clone; stopped sessions exit
             }
             while let Ok(msg) = inbound_rx.try_recv() {
                 batch.push(msg);
@@ -365,6 +399,26 @@ fn start_kvm(app: AppHandle, state: State<'_, AppRuntime>, config: KvmConfig) ->
                             serde_json::json!({
                                 "kind": if is_remote { "in" } else { "peer-back" }
                             }),
+                        );
+                    }
+                    WireMessage::LayoutSync { edge } => {
+                        // Initiator chose where we sit relative to it; our
+                        // crossing edge is the opposite. Applied live to the
+                        // hook and reflected in the UI — no manual matching.
+                        let my_edge = edge.opposite();
+                        #[cfg(target_os = "windows")]
+                        input_windows::set_edge(my_edge);
+                        #[cfg(target_os = "macos")]
+                        input_macos::set_edge(my_edge);
+                        {
+                            let mut st = status_for_portal.lock().unwrap();
+                            st.last_event =
+                                "جهت صفحه‌ها از سیستم شروع‌کننده تنظیم شد".into();
+                            let _ = app_for_portal.emit("kvm://status", st.clone());
+                        }
+                        let _ = app_for_portal.emit(
+                            "kvm://layout",
+                            serde_json::json!({ "edge": my_edge.as_str() }),
                         );
                     }
                     WireMessage::ClipboardSynced { text } => {

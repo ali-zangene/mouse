@@ -32,6 +32,60 @@ impl EdgeSide {
             EdgeSide::Bottom => EdgeSide::Top,
         }
     }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            EdgeSide::Right => "right",
+            EdgeSide::Left => "left",
+            EdgeSide::Top => "top",
+            EdgeSide::Bottom => "bottom",
+        }
+    }
+
+    fn to_u8(self) -> u8 {
+        match self {
+            EdgeSide::Right => 0,
+            EdgeSide::Left => 1,
+            EdgeSide::Top => 2,
+            EdgeSide::Bottom => 3,
+        }
+    }
+
+    fn from_u8(v: u8) -> Option<Self> {
+        match v {
+            0 => Some(EdgeSide::Right),
+            1 => Some(EdgeSide::Left),
+            2 => Some(EdgeSide::Top),
+            3 => Some(EdgeSide::Bottom),
+            _ => None,
+        }
+    }
+}
+
+/// Default pointer gain per source OS. macOS reports much smaller, heavily
+/// accelerated deltas than Windows for the same physical movement (and the
+/// trackpad even more so), so a 1.0 gain made the cursor crawl on Windows
+/// when driven from a Mac. The UI slider overrides this per direction.
+pub fn default_sensitivity(local_os: OsType) -> f64 {
+    match local_os {
+        OsType::Mac => 2.2,
+        OsType::Windows => 1.0,
+    }
+}
+
+/// Scale a raw pointer delta by the user's sensitivity plus a gentle
+/// acceleration curve: slow, precise movements keep the base gain (fractional
+/// movement is preserved, never rounded away), fast flicks gain up to ~1.55x
+/// extra so crossing a large remote screen does not need multiple swipes.
+pub fn scaled_delta(dx: f64, dy: f64, sensitivity: f64) -> (f64, f64) {
+    let sens = if sensitivity.is_finite() && sensitivity > 0.0 {
+        sensitivity.clamp(0.25, 5.0)
+    } else {
+        1.0
+    };
+    let speed = (dx * dx + dy * dy).sqrt();
+    let accel = 1.0 + (speed / (speed + 24.0)) * 0.55;
+    (dx * sens * accel, dy * sens * accel)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -87,6 +141,11 @@ pub enum WireMessage {
     ClipboardSynced { text: String },
     #[serde(rename = "screen:switch")]
     ScreenSwitch { target: String },
+    /// Sent once by the computer that initiated the connection: `edge` is
+    /// where the peer sits relative to the initiator. The peer applies the
+    /// opposite edge automatically, so only one side ever picks a direction.
+    #[serde(rename = "layout:sync")]
+    LayoutSync { edge: EdgeSide },
     #[serde(rename = "ping:request")]
     PingRequest {
         #[serde(rename = "clientTime")]
@@ -108,6 +167,7 @@ const TAG_CLIPBOARD: u8 = 0x05;
 const TAG_SCREEN_SWITCH: u8 = 0x06;
 const TAG_PING_REQ: u8 = 0x07;
 const TAG_PING_RES: u8 = 0x08;
+const TAG_LAYOUT_SYNC: u8 = 0x09;
 
 impl WireMessage {
     /// Encodes mouse/keyboard events into tiny fixed binary payloads (9 bytes for MouseMove)
@@ -157,6 +217,10 @@ impl WireMessage {
             WireMessage::ScreenSwitch { target } => {
                 buf.push(TAG_SCREEN_SWITCH);
                 buf.push(if target == "remote" || target == "receiver" { 1u8 } else { 0u8 });
+            }
+            WireMessage::LayoutSync { edge } => {
+                buf.push(TAG_LAYOUT_SYNC);
+                buf.push(edge.to_u8());
             }
             WireMessage::PingRequest { client_time } => {
                 buf.push(TAG_PING_REQ);
@@ -231,6 +295,9 @@ impl WireMessage {
             TAG_SCREEN_SWITCH if body.len() == 1 => Some(WireMessage::ScreenSwitch {
                 target: if body[0] == 1 { "remote" } else { "local" }.to_string(),
             }),
+            TAG_LAYOUT_SYNC if body.len() == 1 => {
+                EdgeSide::from_u8(body[0]).map(|edge| WireMessage::LayoutSync { edge })
+            }
             TAG_PING_REQ if body.len() == 8 => Some(WireMessage::PingRequest {
                 client_time: u64::from_be_bytes(body[0..8].try_into().ok()?),
             }),
@@ -329,6 +396,42 @@ mod tests {
         }
         assert_eq!(EdgeSide::Right.opposite(), EdgeSide::Left);
         assert_eq!(EdgeSide::Top.opposite(), EdgeSide::Bottom);
+    }
+
+    #[test]
+    fn layout_sync_roundtrip_all_edges() {
+        for edge in [EdgeSide::Right, EdgeSide::Left, EdgeSide::Top, EdgeSide::Bottom] {
+            let msg = WireMessage::LayoutSync { edge };
+            match WireMessage::decode_binary(&msg.encode_binary()) {
+                Some(WireMessage::LayoutSync { edge: got }) => {
+                    assert_eq!(got, edge);
+                    assert_eq!(got.opposite().opposite(), edge);
+                }
+                other => panic!("unexpected: {other:?}"),
+            }
+        }
+        assert!(WireMessage::decode_binary(&[0x09, 99]).is_none());
+    }
+
+    #[test]
+    fn mac_default_gain_fixes_slow_cursor_and_keeps_fractions() {
+        // A tiny 0.4px trackpad movement must not round away to nothing,
+        // and with the Mac default it must move the remote cursor >2x.
+        let (dx, dy) = scaled_delta(0.4, 0.0, default_sensitivity(OsType::Mac));
+        assert!(dx > 0.8, "dx={dx}");
+        assert_eq!(dy, 0.0);
+        assert_eq!(default_sensitivity(OsType::Windows), 1.0);
+    }
+
+    #[test]
+    fn acceleration_curve_rewards_fast_flicks() {
+        let (slow, _) = scaled_delta(2.0, 0.0, 1.0);
+        let (fast, _) = scaled_delta(60.0, 0.0, 1.0);
+        assert!(slow / 2.0 < 1.1, "slow gain {}", slow / 2.0);
+        assert!(fast / 60.0 > 1.35, "fast gain {}", fast / 60.0);
+        // Garbage sensitivity falls back to 1.0 instead of freezing the cursor.
+        let (dx, _) = scaled_delta(10.0, 0.0, f64::NAN);
+        assert!(dx > 10.0);
     }
 
     #[test]
